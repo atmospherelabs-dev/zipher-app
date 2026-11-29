@@ -1398,6 +1398,23 @@ async fn sync_once(
         let p = SYNC_PROGRESS.lock().await;
         p.latest_height.max(fsh)
     };
+    // Before any rebroadcast: a transaction signed for a branch that has
+    // ended can never be mined, so release it instead of leaving it pending.
+    if fsh > 0 {
+        match pending::retire_unminable(db_data_path, db_cipher_key, &params, fsh) {
+            Ok(retired) => {
+                for tx in retired {
+                    emit_log(&format!(
+                        "retired unminable tx {}…: signed for an ended network upgrade, expiry capped at {}",
+                        &tx.txid_hex[..12],
+                        tx.expiry_height
+                    ));
+                    emit_transaction_event(tx.txid_hex, "expired");
+                }
+            }
+            Err(e) => tracing::warn!("[sync] retiring unminable txs failed: {:?}", e),
+        }
+    }
     match connect_lwd_maybe_tor(server_url).await {
         Ok(mut maintenance_lwd) => {
             if let Err(e) = enhance_transactions(

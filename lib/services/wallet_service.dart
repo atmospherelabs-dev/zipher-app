@@ -15,7 +15,6 @@ import '../coin/coins.dart';
 import '../src/rust/api/wallet.dart' as rust_wallet;
 import '../src/rust/api/engine_api.dart' as rust_engine;
 import '../src/rust/frb_generated.dart';
-import '../store2.dart' show isSyncBoosted;
 import 'ironwood_watch_service.dart';
 import 'network_privacy.dart';
 import 'wallet_birthdays.dart';
@@ -1050,8 +1049,11 @@ class WalletService {
       }
       return engineTxs.map((etx) {
         final v = etx.value.toInt();
+        // An expired row is terminal: the engine only reports it once the
+        // chain is past the height at which it could still be mined, so a
+        // fresh send can never be in this state and needs no grace period.
         final status = etx.expiredUnmined
-            ? (isSyncBoosted() && etx.height == 0 ? 'pending' : 'expired')
+            ? 'expired'
             : etx.height > 0
                 ? 'confirmed'
                 : 'pending';
