@@ -565,6 +565,18 @@ pub async fn open(
     Ok(())
 }
 
+/// Whether the active engine is the wallet stored in `data_dir`. Lets
+/// short-lived callers avoid reopening the same wallet, which would reset
+/// its sync progress (see [`super::sync::reset_for_new_wallet`]).
+pub async fn is_open_at(data_dir: &str) -> bool {
+    let (db_data_path, _) = super::db_paths(data_dir);
+    ENGINE
+        .lock()
+        .await
+        .as_ref()
+        .is_some_and(|engine| engine.db_data_path == db_data_path)
+}
+
 /// Close the wallet: stop sync, wait for it, then drop the engine.
 pub async fn close() {
     tracing::info!("[engine] close wallet — stopping sync first");
@@ -734,5 +746,38 @@ mod privacy_tests {
             WalletTransport::default(),
         );
         assert!(direct.tor_transport().unwrap().is_none());
+    }
+}
+
+#[cfg(test)]
+mod open_state_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn is_open_at_matches_only_the_active_wallet_dir() {
+        let _engine_test = crate::ENGINE_TEST_MUTEX.lock().await;
+        let dir = tempfile::tempdir().unwrap();
+        let other = tempfile::tempdir().unwrap();
+        let data_dir = dir.path().to_str().unwrap();
+        *ENGINE.lock().await = Some(crate::ZipherEngine {
+            generation: crate::next_engine_generation(),
+            db_data_path: super::super::db_paths(data_dir).0,
+            params: Network::TestNetwork,
+            server_url: "http://127.0.0.1:1".to_string(),
+            birthday: BlockHeight::from_u32(2_000_000),
+            db_cipher_key: None,
+            tor_required: false,
+            tor_client: None,
+        });
+        assert!(is_open_at(data_dir).await);
+        assert!(!is_open_at(other.path().to_str().unwrap()).await);
+
+        // Progress recorded for the open wallet survives a no-op re-check,
+        // and close() still clears both.
+        super::super::sync::set_progress(3_000_000, 3_000_001).await;
+        assert!(super::super::sync::ensure_synced().await.is_ok());
+        close().await;
+        assert!(!is_open_at(data_dir).await);
+        assert!(super::super::sync::ensure_synced().await.is_err());
     }
 }
