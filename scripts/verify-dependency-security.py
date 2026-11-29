@@ -56,15 +56,31 @@ DALEK_VERSION = "4.1.3"
 DALEK_SERIAL_CFG = 'curve25519_dalek_backend="serial"'
 
 
+def build_rustflags(config):
+    """Read [build] rustflags from a Cargo config without tomllib (CI has 3.10)."""
+    lines = [line for line in config.splitlines() if not line.lstrip().startswith("#")]
+    section, body = None, []
+    for line in lines:
+        stripped = line.strip()
+        if re.fullmatch(r"\[[^\]]+\]", stripped):
+            section = stripped
+        elif section == "[build]":
+            body.append(line)
+    match = re.search(r"^\s*rustflags\s*=\s*\[(.*?)\]", "\n".join(body), re.S | re.M)
+    if not match:
+        raise KeyError("rustflags")
+    # TOML basic strings with \" escapes are valid JSON strings.
+    flags = json.loads("[" + re.sub(r",\s*$", "", match.group(1).strip()) + "]")
+    if not all(isinstance(flag, str) for flag in flags):
+        raise TypeError()
+    return flags
+
+
 def validate_dalek_backend(repo_root):
     """Require rust/.cargo/config.toml to force curve25519-dalek's serial backend."""
     try:
-        import tomllib
-        config = tomllib.loads((repo_root / "rust/.cargo/config.toml").read_text())
-        flags = config["build"]["rustflags"]
-        if not isinstance(flags, list):
-            raise TypeError()
-    except (ImportError, OSError, ValueError, KeyError, TypeError):
+        flags = build_rustflags((repo_root / "rust/.cargo/config.toml").read_text())
+    except (OSError, ValueError, KeyError, TypeError):
         return ["Cannot read build.rustflags from rust/.cargo/config.toml."]
     if not any(flags[i] == "--cfg" and flags[i + 1] == DALEK_SERIAL_CFG
                for i in range(len(flags) - 1)):

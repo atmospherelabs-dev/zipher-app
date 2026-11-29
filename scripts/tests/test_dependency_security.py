@@ -176,7 +176,14 @@ class DependencySecurityTests(unittest.TestCase):
         config.write_text('# curve25519_dalek_backend="serial"\n[build]\n'
                           'rustflags = ["curve25519_dalek_backend=\\"serial\\""]\n')
         self.assertTrue(GUARD.validate_dalek_backend(self.root))
+        # The flag must sit in [build], not another table.
+        config.write_text('[target.x86_64-unknown-linux-gnu]\n'
+                          'rustflags = ["--cfg", "curve25519_dalek_backend=\\"serial\\""]\n')
+        self.assertTrue(GUARD.validate_dalek_backend(self.root))
         config.write_text('[build]\nrustflags = ["--cfg", "curve25519_dalek_backend=\\"serial\\""]\n')
+        self.assertEqual(GUARD.validate_dalek_backend(self.root), [])
+        config.write_text('[build]\nrustflags = [\n    "--cfg", "zcash_unstable=\\"nu6.3\\"",\n'
+                          '    # forced backend\n    "--cfg", "curve25519_dalek_backend=\\"serial\\"",\n]\n')
         self.assertEqual(GUARD.validate_dalek_backend(self.root), [])
         # The repository's real build configuration carries the workaround.
         self.assertEqual(GUARD.validate_dalek_backend(Path(__file__).resolve().parents[2]), [])
