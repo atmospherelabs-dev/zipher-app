@@ -87,7 +87,9 @@ class _WalletChat extends StatefulWidget {
 }
 
 class _WalletChatState extends State<_WalletChat> with WidgetsBindingObserver {
-  final _conversation = WalletConversation(zcashContacts: _zcashContacts);
+  late final _conversation = WalletConversation(
+      zcashContacts: _zcashContacts,
+      zecUsd: () => _testnet ? null : _zecUsdPrice);
 
   /// Saved Zcash contacts (older entries without a chain are Zcash).
   static List<ZcashContact> _zcashContacts() => [
@@ -426,7 +428,10 @@ class _WalletChatState extends State<_WalletChat> with WidgetsBindingObserver {
       if (reply.prompt != null) {
         final pending = _conversation.pending;
         final sending = pending?.command == WalletCommand.send;
-        final askingAmount = sending && pending?.zatoshis == null;
+        final askingAmount = sending && !(pending?.hasAmount ?? false);
+        // Amount shortcuts once the recipient is known (the question is "how
+        // much"); before that the question is "who".
+        final amountChips = askingAmount && pending?.recipient != null;
         final known = sending && pending?.recipient == null
             ? _zcashContacts().take(6).toList()
             : const <ZcashContact>[];
@@ -437,11 +442,35 @@ class _WalletChatState extends State<_WalletChat> with WidgetsBindingObserver {
                 : Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                        if (askingAmount)
-                          Observer(
-                              builder: (_) => Text(
-                                  '${_assetAmount(_account.poolBalances.shielded / 1e8)} ZEC available · fee applies',
-                                  style: ZipherType.caption)),
+                        if (askingAmount) ...[
+                          Observer(builder: (_) {
+                            final zec = _account.poolBalances.shielded / 1e8;
+                            final price = _testnet ? null : _zecUsdPrice;
+                            return Text(
+                                '${_assetAmount(zec)} ZEC available'
+                                '${price == null ? '' : ' (≈ ${_dollars(zec * price)})'}'
+                                ' · fee applies',
+                                style: ZipherType.caption);
+                          }),
+                          if (amountChips) ...[
+                            const SizedBox(height: 10),
+                            Wrap(spacing: 8, runSpacing: 8, children: [
+                              if (!_testnet && _zecUsdPrice != null)
+                                for (final d in const [5, 20, 50])
+                                  ZChatShortcut(
+                                      icon: Icons.attach_money_rounded,
+                                      label: '\$$d',
+                                      secondary: true,
+                                      onTap:
+                                          _busy ? null : () => _submit('\$$d')),
+                              ZChatShortcut(
+                                  icon: Icons.vertical_align_top_rounded,
+                                  label: 'Max',
+                                  secondary: true,
+                                  onTap: _busy ? null : () => _submit('max')),
+                            ]),
+                          ],
+                        ],
                         if (known.isNotEmpty) ...[
                           const SizedBox(height: ZipherSpacing.smMd),
                           // Tapping a contact answers with its name.
@@ -826,13 +855,17 @@ class _WalletChatState extends State<_WalletChat> with WidgetsBindingObserver {
         payment = WalletRequest(WalletCommand.send,
             recipient: payment.recipient,
             zatoshis: pending?.zatoshis,
-            memo: payment.memo ?? pending?.memo);
+            memo: payment.memo ?? pending?.memo,
+            fiatCents: pending?.fiatCents,
+            zecUsd: pending?.zecUsd,
+            isMax: pending?.isMax ?? false);
       }
       _clearDraft();
       AppLog.instance.event('qr', 'payment_read');
-      if (payment.zatoshis == null) {
+      if (!payment.hasAmount) {
         _conversation.pending = payment;
-        _message('Address scanned. How much ZEC would you like to send?',
+        _message(
+            'Address scanned. How much would you like to send? Type ZEC or dollars.',
             plain: true,
             card: Text(
                 '${WalletConversation.formatZec(_account.poolBalances.shielded)} ZEC available · fee applies',
@@ -1192,7 +1225,6 @@ class _WalletChatState extends State<_WalletChat> with WidgetsBindingObserver {
     }
     if (!await _canSend()) return;
     final address = request.recipient!;
-    final zatoshis = request.zatoshis!;
     final validation = await _wallet.validateAddress(address);
     if (!_current) return;
     if (!validation.isValid) {
@@ -1213,6 +1245,16 @@ class _WalletChatState extends State<_WalletChat> with WidgetsBindingObserver {
     setState(() => _busyLabel = quote == null
         ? 'Checking funds and the exact fee…'
         : 'Preparing the deposit and its fee…');
+    // "Max": the engine works out everything spendable after the exact fee.
+    final zatoshis = request.isMax
+        ? await _wallet.getMaxSendable(address)
+        : request.zatoshis!;
+    if (!_current) return;
+    if (zatoshis <= 0) {
+      _message('There’s nothing spendable to send yet. Funds still '
+          'confirming become spendable after a few blocks.');
+      return;
+    }
     var proposal =
         await _wallet.proposeSend(address, zatoshis, memo: request.memo);
     if (!_current) return;
@@ -1253,7 +1295,9 @@ class _WalletChatState extends State<_WalletChat> with WidgetsBindingObserver {
         warning: quote == null && isTransparent
             ? 'This is a transparent address: the recipient and amount will be public.'
             : null,
-        zecUsd: _testnet ? null : _zecUsdPrice,
+        // A dollar amount was converted at a price snapshot; show that same
+        // price so the review reads the amount that was typed.
+        zecUsd: _testnet ? null : (request.zecUsd ?? _zecUsdPrice),
         swap: quote == null
             ? null
             : SwapReview(
@@ -1936,6 +1980,30 @@ class _WalletChatState extends State<_WalletChat> with WidgetsBindingObserver {
                                   onCancel:
                                       _busy ? null : () => _submit('cancel')),
                           controller: _input,
+                          note: _testnet
+                              ? null
+                              : ValueListenableBuilder<TextEditingValue>(
+                                  valueListenable: _input,
+                                  builder: (_, v, __) {
+                                    final hint = WalletConversation.amountHint(
+                                        v.text, _zecUsdPrice);
+                                    return hint == null
+                                        ? const SizedBox.shrink()
+                                        : Padding(
+                                            padding: const EdgeInsets.fromLTRB(
+                                                18, 0, 60, 6),
+                                            child: Align(
+                                                alignment: Alignment.centerLeft,
+                                                child: Text(hint,
+                                                    style: ZipherType.caption
+                                                        .copyWith(
+                                                            color: ZipherColors
+                                                                .cyan,
+                                                            fontFeatures: const [
+                                                          FontFeature
+                                                              .tabularFigures()
+                                                        ]))));
+                                  }),
                           busy: _busy,
                           onSubmit: _submit,
                           onScan: () => _submit('scan'),

@@ -233,6 +233,9 @@ class ZChatComposer extends StatelessWidget {
 
   /// Shown inside the field before the text, e.g. the current flow's chip.
   final Widget? prefix;
+
+  /// A one-line note above the field, e.g. the typed amount converted.
+  final Widget? note;
   const ZChatComposer(
       {super.key,
       required this.controller,
@@ -241,7 +244,8 @@ class ZChatComposer extends StatelessWidget {
       required this.busy,
       required this.onSubmit,
       this.onScan,
-      this.prefix});
+      this.prefix,
+      this.note});
 
   @override
   Widget build(BuildContext context) {
@@ -257,76 +261,79 @@ class ZChatComposer extends StatelessWidget {
           top: false,
           child: Padding(
               padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
-              child: Row(children: [
-                Expanded(
-                    child: TextField(
-                        controller: controller,
-                        focusNode: focusNode,
-                        autocorrect: false,
-                        enableSuggestions: false,
-                        textInputAction: TextInputAction.send,
-                        onSubmitted: busy ? null : onSubmit,
-                        style: const TextStyle(
-                            color: ZipherColors.textPrimary, fontSize: 15),
-                        decoration: InputDecoration(
-                          hintText: hint,
-                          prefixIcon: prefix == null
-                              ? null
-                              : Padding(
-                                  padding:
-                                      const EdgeInsets.only(left: 8, right: 6),
-                                  child: ConstrainedBox(
-                                      constraints:
-                                          const BoxConstraints(maxWidth: 150),
-                                      child: prefix)),
-                          prefixIconConstraints:
-                              const BoxConstraints(minWidth: 0, minHeight: 0),
-                          suffixIcon: onScan == null
-                              ? null
-                              : IconButton(
-                                  tooltip: 'Scan QR code',
-                                  onPressed: busy ? null : onScan,
-                                  icon: const Icon(
-                                      Icons.qr_code_scanner_rounded,
-                                      size: 20,
-                                      color: ZipherColors.textSecondary),
-                                ),
-                          hintStyle: TextStyle(color: ZipherColors.text40),
-                          filled: true,
-                          fillColor: ZipherGlass.fillTop,
-                          contentPadding: const EdgeInsets.symmetric(
-                              horizontal: 18, vertical: 12),
-                          border: border,
-                          enabledBorder: border,
-                          disabledBorder: border,
-                          focusedBorder: border.copyWith(
-                              borderSide: BorderSide(
-                                  color:
-                                      ZipherColors.cyan.withValues(alpha: .4))),
-                        ))),
-                const SizedBox(width: 8),
-                Container(
-                    width: 44,
-                    height: 44,
-                    decoration: BoxDecoration(
-                        color: busy
-                            ? ZipherColors.surfaceLight
-                            : ZipherColors.cyan,
-                        shape: BoxShape.circle),
-                    child: IconButton(
-                        padding: EdgeInsets.zero,
-                        tooltip: busy ? 'Processing request' : 'Send message',
-                        onPressed:
-                            busy ? null : () => onSubmit(controller.text),
-                        icon: busy
-                            ? const SizedBox(
-                                width: 20,
-                                height: 20,
-                                child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                    color: ZipherColors.textPrimary))
-                            : const Icon(Icons.arrow_upward,
-                                color: ZipherColors.textOnBrand, size: 20))),
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                if (note != null) note!,
+                Row(children: [
+                  Expanded(
+                      child: TextField(
+                          controller: controller,
+                          focusNode: focusNode,
+                          autocorrect: false,
+                          enableSuggestions: false,
+                          textInputAction: TextInputAction.send,
+                          onSubmitted: busy ? null : onSubmit,
+                          style: const TextStyle(
+                              color: ZipherColors.textPrimary, fontSize: 15),
+                          decoration: InputDecoration(
+                            hintText: hint,
+                            prefixIcon: prefix == null
+                                ? null
+                                : Padding(
+                                    padding: const EdgeInsets.only(
+                                        left: 8, right: 6),
+                                    child: ConstrainedBox(
+                                        constraints:
+                                            const BoxConstraints(maxWidth: 150),
+                                        child: prefix)),
+                            prefixIconConstraints:
+                                const BoxConstraints(minWidth: 0, minHeight: 0),
+                            suffixIcon: onScan == null
+                                ? null
+                                : IconButton(
+                                    tooltip: 'Scan QR code',
+                                    onPressed: busy ? null : onScan,
+                                    icon: const Icon(
+                                        Icons.qr_code_scanner_rounded,
+                                        size: 20,
+                                        color: ZipherColors.textSecondary),
+                                  ),
+                            hintStyle: TextStyle(color: ZipherColors.text40),
+                            filled: true,
+                            fillColor: ZipherGlass.fillTop,
+                            contentPadding: const EdgeInsets.symmetric(
+                                horizontal: 18, vertical: 12),
+                            border: border,
+                            enabledBorder: border,
+                            disabledBorder: border,
+                            focusedBorder: border.copyWith(
+                                borderSide: BorderSide(
+                                    color: ZipherColors.cyan
+                                        .withValues(alpha: .4))),
+                          ))),
+                  const SizedBox(width: 8),
+                  Container(
+                      width: 44,
+                      height: 44,
+                      decoration: BoxDecoration(
+                          color: busy
+                              ? ZipherColors.surfaceLight
+                              : ZipherColors.cyan,
+                          shape: BoxShape.circle),
+                      child: IconButton(
+                          padding: EdgeInsets.zero,
+                          tooltip: busy ? 'Processing request' : 'Send message',
+                          onPressed:
+                              busy ? null : () => onSubmit(controller.text),
+                          icon: busy
+                              ? const SizedBox(
+                                  width: 20,
+                                  height: 20,
+                                  child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                      color: ZipherColors.textPrimary))
+                              : const Icon(Icons.arrow_upward,
+                                  color: ZipherColors.textOnBrand, size: 20))),
+                ]),
               ]))),
     );
   }
