@@ -264,6 +264,13 @@ pub async fn get_transactions() -> Result<Vec<EngineTransactionRecord>> {
     read_transactions(&conn)
 }
 
+#[cfg(test)]
+pub(crate) fn read_transactions_for_test(
+    conn: &rusqlite::Connection,
+) -> Vec<EngineTransactionRecord> {
+    read_transactions(conn).unwrap()
+}
+
 fn read_transactions(conn: &rusqlite::Connection) -> Result<Vec<EngineTransactionRecord>> {
 
     // Ordering rationale:
@@ -273,27 +280,37 @@ fn read_transactions(conn: &rusqlite::Connection) -> Result<Vec<EngineTransactio
     // 2. Mined transactions in reverse-chronological order beneath them.
     // 3. Expired-unmined transactions sink to the bottom: they aren't
     //    coming back, but we keep them visible for the user's records.
+    //
+    // An unmined transaction has no block time. Use the time this wallet
+    // created it, so an old pending or expired send keeps its own date
+    // instead of moving to "now" on every read. Only when neither is known
+    // (an unmined incoming transaction) does it fall back to the current time.
     let mut stmt = conn.prepare(
         "SELECT
-            txid,
-            COALESCE(mined_height, 0) AS height,
-            COALESCE(block_time, CAST(strftime('%s', 'now') AS INTEGER)) AS block_time,
-            COALESCE(account_balance_delta, 0) AS delta,
-            fee_paid,
-            COALESCE(sent_note_count, 0) AS sent_note_count,
-            COALESCE(received_note_count, 0) AS received_note_count,
-            COALESCE(has_change, 0) AS has_change,
-            COALESCE(is_shielding, 0) AS is_shielding,
-            COALESCE(expired_unmined, 0) AS expired_unmined
-        FROM v_transactions
+            v.txid,
+            COALESCE(v.mined_height, 0) AS height,
+            COALESCE(
+                v.block_time,
+                CAST(strftime('%s', t.created) AS INTEGER),
+                CAST(strftime('%s', 'now') AS INTEGER)
+            ) AS block_time,
+            COALESCE(v.account_balance_delta, 0) AS delta,
+            v.fee_paid,
+            COALESCE(v.sent_note_count, 0) AS sent_note_count,
+            COALESCE(v.received_note_count, 0) AS received_note_count,
+            COALESCE(v.has_change, 0) AS has_change,
+            COALESCE(v.is_shielding, 0) AS is_shielding,
+            COALESCE(v.expired_unmined, 0) AS expired_unmined
+        FROM v_transactions v
+        LEFT JOIN transactions t ON t.txid = v.txid
         ORDER BY
             CASE
-                WHEN mined_height IS NULL AND COALESCE(expired_unmined, 0) = 0 THEN 2
-                WHEN mined_height IS NOT NULL THEN 1
+                WHEN v.mined_height IS NULL AND COALESCE(v.expired_unmined, 0) = 0 THEN 2
+                WHEN v.mined_height IS NOT NULL THEN 1
                 ELSE 0
             END DESC,
-            mined_height DESC,
-            tx_index DESC",
+            v.mined_height DESC,
+            v.tx_index DESC",
     )?;
 
     let rows = stmt.query_map([], |row| {
@@ -505,6 +522,7 @@ mod transaction_tests {
             txid BLOB, mined_height INTEGER, block_time INTEGER, account_balance_delta INTEGER,
             fee_paid INTEGER, sent_note_count INTEGER, received_note_count INTEGER,
             has_change INTEGER, is_shielding INTEGER, expired_unmined INTEGER, tx_index INTEGER);
+            CREATE TABLE transactions (txid BLOB, created TEXT);
             CREATE TABLE v_tx_outputs (txid BLOB, memo BLOB);").unwrap();
         let txid = vec![1u8; 32];
         let memo = format!("{}🛡️ private message", "a".repeat(39));

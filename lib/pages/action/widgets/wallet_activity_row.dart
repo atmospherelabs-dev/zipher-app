@@ -136,6 +136,9 @@ class WalletActivityRow extends StatelessWidget {
         ['shield', 'shielding', 'send-to-self', 'migration'].contains(tx.kind);
     final received = tx.value > 0 && !internal;
     final pending = tx.height == 0 && !tx.expiredUnmined;
+    // Expired before it was mined: it never reached the chain, and the funds
+    // it would have spent are back in the balance.
+    final failed = tx.height == 0 && tx.expiredUnmined;
     final feeOnly = !internal &&
         !received &&
         tx.fee != null &&
@@ -147,14 +150,18 @@ class WalletActivityRow extends StatelessWidget {
             : feeOnly
                 ? 'Transaction'
                 : received
-                    ? pending
-                        ? 'Incoming'
-                        : 'Received'
-                    : pending
-                        ? 'Sending'
-                        : 'Sent';
-    final status = tx.expiredUnmined
-        ? 'Expired'
+                    ? failed
+                        ? 'Not received'
+                        : pending
+                            ? 'Incoming'
+                            : 'Received'
+                    : failed
+                        ? 'Not sent'
+                        : pending
+                            ? 'Sending'
+                            : 'Sent';
+    final status = failed
+        ? 'Failed'
         : pending
             ? 'Confirming'
             : null;
