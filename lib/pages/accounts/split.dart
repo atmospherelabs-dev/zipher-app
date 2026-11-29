@@ -105,11 +105,6 @@ List<Zip321Payment>? parseZip321Uri(String uri) {
   }
 }
 
-bool isMultiOutputUri(String uri) {
-  final payments = parseZip321Uri(uri);
-  return payments != null && payments.length > 1;
-}
-
 // ═══════════════════════════════════════════════════════════
 // RECIPIENT DATA MODEL
 // ═══════════════════════════════════════════════════════════

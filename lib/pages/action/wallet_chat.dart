@@ -11,7 +11,10 @@ import 'package:intl/intl.dart';
 import '../../accounts.dart';
 import '../../appsettings.dart';
 import '../../coin/coins.dart';
+import '../../router.dart' show InvoicePayArgs;
 import '../../services/balance_privacy.dart';
+import '../../services/cipherpay_client.dart';
+import '../../services/gift_links.dart' show looksLikeGiftLink;
 import '../../services/near_intents.dart';
 import '../../services/hitl_watch_service.dart';
 import '../../services/network_privacy.dart';
@@ -20,6 +23,7 @@ import '../../services/evm_portfolio_balance.dart';
 import '../../services/wallet_receive_address.dart';
 import '../../services/wallet_service.dart';
 import '../../services/wallet_registry.dart';
+import '../accounts/split.dart' show parseZip321Uri;
 import '../scan.dart';
 import 'wallet_chat_input.dart';
 import '../../store2.dart';
@@ -83,7 +87,9 @@ class _WalletChat extends StatefulWidget {
 }
 
 class _WalletChatState extends State<_WalletChat> with WidgetsBindingObserver {
-  final _conversation = WalletConversation(zcashContacts: _zcashContacts);
+  late final _conversation = WalletConversation(
+      zcashContacts: _zcashContacts,
+      zecUsd: () => _testnet ? null : _zecUsdPrice);
 
   /// Saved Zcash contacts (older entries without a chain are Zcash).
   static List<ZcashContact> _zcashContacts() => [
@@ -360,6 +366,17 @@ class _WalletChatState extends State<_WalletChat> with WidgetsBindingObserver {
 
   Future<void> _submit(String text) async {
     if (_busy || !_current || text.trim().isEmpty) return;
+    // A pasted checkout, gift or pairing link opens its own screen. Only
+    // whole links: typed commands mentioning a memo code stay in the chat.
+    final pasted = text.trim();
+    if (!pasted.contains(' ') &&
+        (pasted.contains('://') || pasted.startsWith('zcash:')) &&
+        _managementStep == null &&
+        _swap?.token == null &&
+        _openSpecialCode(pasted)) {
+      _input.clear();
+      return;
+    }
     if (_homeTab != WalletHomeTab.chat)
       setState(() => _homeTab = WalletHomeTab.chat);
     if (WalletConversation.command(text) == WalletCommand.clear) {
@@ -411,7 +428,10 @@ class _WalletChatState extends State<_WalletChat> with WidgetsBindingObserver {
       if (reply.prompt != null) {
         final pending = _conversation.pending;
         final sending = pending?.command == WalletCommand.send;
-        final askingAmount = sending && pending?.zatoshis == null;
+        final askingAmount = sending && !(pending?.hasAmount ?? false);
+        // Amount shortcuts once the recipient is known (the question is "how
+        // much"); before that the question is "who".
+        final amountChips = askingAmount && pending?.recipient != null;
         final known = sending && pending?.recipient == null
             ? _zcashContacts().take(6).toList()
             : const <ZcashContact>[];
@@ -422,11 +442,35 @@ class _WalletChatState extends State<_WalletChat> with WidgetsBindingObserver {
                 : Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                        if (askingAmount)
-                          Observer(
-                              builder: (_) => Text(
-                                  '${_assetAmount(_account.poolBalances.shielded / 1e8)} ZEC available · fee applies',
-                                  style: ZipherType.caption)),
+                        if (askingAmount) ...[
+                          Observer(builder: (_) {
+                            final zec = _account.poolBalances.shielded / 1e8;
+                            final price = _testnet ? null : _zecUsdPrice;
+                            return Text(
+                                '${_assetAmount(zec)} ZEC available'
+                                '${price == null ? '' : ' (≈ ${_dollars(zec * price)})'}'
+                                ' · fee applies',
+                                style: ZipherType.caption);
+                          }),
+                          if (amountChips) ...[
+                            const SizedBox(height: 10),
+                            Wrap(spacing: 8, runSpacing: 8, children: [
+                              if (!_testnet && _zecUsdPrice != null)
+                                for (final d in const [5, 20, 50])
+                                  ZChatShortcut(
+                                      icon: null,
+                                      label: '\$$d',
+                                      secondary: true,
+                                      onTap:
+                                          _busy ? null : () => _submit('\$$d')),
+                              ZChatShortcut(
+                                  icon: Icons.vertical_align_top_rounded,
+                                  label: 'Max',
+                                  secondary: true,
+                                  onTap: _busy ? null : () => _submit('max')),
+                            ]),
+                          ],
+                        ],
                         if (known.isNotEmpty) ...[
                           const SizedBox(height: ZipherSpacing.smMd),
                           // Tapping a contact answers with its name.
@@ -759,6 +803,19 @@ class _WalletChatState extends State<_WalletChat> with WidgetsBindingObserver {
         ]));
   }
 
+  /// Opens the screen a special code belongs to; true when handled.
+  bool _openSpecialCode(String raw) {
+    final route = specialCodeRoute(raw, testnet: _testnet);
+    if (route == null) return false;
+    AppLog.instance.event('qr', route.event);
+    if (route.path == null) {
+      HitlWatchService.instance.openPairing(raw.trim());
+    } else {
+      GoRouter.of(context).push(route.path!, extra: route.extra);
+    }
+    return true;
+  }
+
   Future<void> _scanCode() async {
     FocusScope.of(context).unfocus();
     final epoch = _reviewEpoch.value;
@@ -782,6 +839,10 @@ class _WalletChatState extends State<_WalletChat> with WidgetsBindingObserver {
       await _continueSwap(text.trim());
       return;
     }
+    if (_openSpecialCode(text)) {
+      _clearDraft();
+      return;
+    }
     try {
       var payment = scannedPayment(text, testnet: _testnet);
       final valid = await _wallet.validateAddress(payment.recipient!);
@@ -794,13 +855,17 @@ class _WalletChatState extends State<_WalletChat> with WidgetsBindingObserver {
         payment = WalletRequest(WalletCommand.send,
             recipient: payment.recipient,
             zatoshis: pending?.zatoshis,
-            memo: payment.memo ?? pending?.memo);
+            memo: payment.memo ?? pending?.memo,
+            fiatCents: pending?.fiatCents,
+            zecUsd: pending?.zecUsd,
+            isMax: pending?.isMax ?? false);
       }
       _clearDraft();
       AppLog.instance.event('qr', 'payment_read');
-      if (payment.zatoshis == null) {
+      if (!payment.hasAmount) {
         _conversation.pending = payment;
-        _message('Address scanned. How much ZEC would you like to send?',
+        _message(
+            'Address scanned. How much would you like to send? Type ZEC or dollars.',
             plain: true,
             card: Text(
                 '${WalletConversation.formatZec(_account.poolBalances.shielded)} ZEC available · fee applies',
@@ -1160,7 +1225,6 @@ class _WalletChatState extends State<_WalletChat> with WidgetsBindingObserver {
     }
     if (!await _canSend()) return;
     final address = request.recipient!;
-    final zatoshis = request.zatoshis!;
     final validation = await _wallet.validateAddress(address);
     if (!_current) return;
     if (!validation.isValid) {
@@ -1181,6 +1245,16 @@ class _WalletChatState extends State<_WalletChat> with WidgetsBindingObserver {
     setState(() => _busyLabel = quote == null
         ? 'Checking funds and the exact fee…'
         : 'Preparing the deposit and its fee…');
+    // "Max": the engine works out everything spendable after the exact fee.
+    final zatoshis = request.isMax
+        ? await _wallet.getMaxSendable(address)
+        : request.zatoshis!;
+    if (!_current) return;
+    if (zatoshis <= 0) {
+      _message('There’s nothing spendable to send yet. Funds still '
+          'confirming become spendable after a few blocks.');
+      return;
+    }
     var proposal =
         await _wallet.proposeSend(address, zatoshis, memo: request.memo);
     if (!_current) return;
@@ -1221,7 +1295,9 @@ class _WalletChatState extends State<_WalletChat> with WidgetsBindingObserver {
         warning: quote == null && isTransparent
             ? 'This is a transparent address: the recipient and amount will be public.'
             : null,
-        zecUsd: _testnet ? null : _zecUsdPrice,
+        // A dollar amount was converted at a price snapshot; show that same
+        // price so the review reads the amount that was typed.
+        zecUsd: _testnet ? null : (request.zecUsd ?? _zecUsdPrice),
         swap: quote == null
             ? null
             : SwapReview(
@@ -1904,6 +1980,30 @@ class _WalletChatState extends State<_WalletChat> with WidgetsBindingObserver {
                                   onCancel:
                                       _busy ? null : () => _submit('cancel')),
                           controller: _input,
+                          note: _testnet
+                              ? null
+                              : ValueListenableBuilder<TextEditingValue>(
+                                  valueListenable: _input,
+                                  builder: (_, v, __) {
+                                    final hint = WalletConversation.amountHint(
+                                        v.text, _zecUsdPrice);
+                                    return hint == null
+                                        ? const SizedBox.shrink()
+                                        : Padding(
+                                            padding: const EdgeInsets.fromLTRB(
+                                                18, 0, 60, 6),
+                                            child: Align(
+                                                alignment: Alignment.centerLeft,
+                                                child: Text(hint,
+                                                    style: ZipherType.caption
+                                                        .copyWith(
+                                                            color: ZipherColors
+                                                                .cyan,
+                                                            fontFeatures: const [
+                                                          FontFeature
+                                                              .tabularFigures()
+                                                        ]))));
+                                  }),
                           busy: _busy,
                           onSubmit: _submit,
                           onScan: () => _submit('scan'),
@@ -2617,121 +2717,122 @@ class _WalletChatState extends State<_WalletChat> with WidgetsBindingObserver {
   Widget _buildBalanceHeader() => ValueListenableBuilder<bool>(
       valueListenable: BalancePrivacy.instance.hidden,
       builder: (_, hide, __) => Observer(builder: (_) {
-        final b = _account.poolBalances;
-        final price = _zecUsdPrice;
-        final zecValue = price != null && price > 0 && !_testnet
-            ? b.total / 1e8 * price
-            : null;
-        final total = (zecValue ?? 0) + (_portfolio?.evmTotalUsd ?? 0);
-        // Never show a dollar total that silently counts ZEC as \$0: with a
-        // ZEC balance but no ZEC price, the total is unknown.
-        final hasPrice = _testnet
-            ? false
-            : b.total > 0
-                ? zecValue != null
-                : () {
-                    // No ZEC: a total exists if any held asset is priced, or
-                    // if nothing is held at all (an empty wallet is \$0.00).
-                    final held = (_portfolio?.tokens ?? const [])
-                        .where((t) => t.balance > 0);
-                    return held.isEmpty ||
-                        held.any((t) => t.priceAvailable && !t.stale);
-                  }();
-        final expanded =
-            _balanceExpanded && MediaQuery.viewInsetsOf(context).bottom == 0;
-        final incomplete = (b.total > 0 && zecValue == null) ||
-            (_portfolio != null &&
-                (!_portfolio!.complete || !_portfolio!.fullyPriced));
-        return Column(children: [
-          Semantics(
-              button: true,
-              label: (hide
-                      ? 'Balance hidden. Show balance'
-                      : expanded
-                          ? 'Collapse balance details'
-                          : 'Expand balance details') +
-                  (incomplete ? ', some assets unavailable' : ''),
-              // No Material ink: a grey rectangle flashed over the hero.
-              child: InkWell(
-                  splashFactory: NoSplash.splashFactory,
-                  highlightColor: Colors.transparent,
-                  hoverColor: Colors.transparent,
-                  focusColor: Colors.transparent,
-                  onLongPress: _showPools,
-                  onTap: () {
-                    if (hide) {
-                      BalancePrivacy.instance.setHidden(false);
-                      return;
-                    }
-                    setState(() => _balanceExpanded = !_balanceExpanded);
-                    if (_balanceExpanded) _refreshPortfolio();
-                  },
-                  child: Padding(
-                      padding: const EdgeInsets.fromLTRB(28, 22, 28, 22),
-                      child: Column(children: [
-                        if (hide)
-                          Text(BalancePrivacy.mask, style: ZipherType.hero)
-                        else if (!_testnet && !hasPrice && _pricePending)
-                          // Same height as the hero figure so nothing jumps.
-                          SizedBox(
-                              height: (ZipherType.hero.fontSize ?? 48) *
-                                  (ZipherType.hero.height ?? 1.2),
-                              child: const Center(
-                                  child: ZipherLoadingDots(
-                                      dotSize: 10,
-                                      semanticLabel: 'Loading balance value')))
-                        else
-                          FittedBox(
-                              fit: BoxFit.scaleDown,
-                              child: Text(
-                                  _testnet
-                                      ? '${WalletConversation.formatZec(b.total)} ZEC'
-                                      : hasPrice
-                                          ? _dollars(total)
-                                          : '—',
-                                  style: ZipherType.hero)),
-                        const SizedBox(height: 8),
-                        Text(
-                            hide
-                                ? 'Balance hidden · tap to show'
-                                : '${_assetAmount(b.shielded / 1e8)} ZEC available',
-                            style: ZipherType.subhead.copyWith(
-                                fontFeatures: const [
-                                  FontFeature.tabularFigures()
-                                ])),
-                        // Change and incoming funds are not lost, only not
-                        // spendable until they confirm.
-                        if (b.unconfirmed > 0 && !hide)
-                          Padding(
-                              padding: const EdgeInsets.only(top: 5),
-                              child: Text(
-                                  '${_assetAmount(b.unconfirmed / 1e8)} ZEC pending confirmation',
-                                  style: ZipherType.caption)),
-                        // Sync progress lives in the header's status
-                        // pill; only say when assets are missing.
-                        if (!_testnet && expanded && incomplete)
-                          Padding(
-                              padding: const EdgeInsets.only(top: 7),
-                              child: Text('Some assets unavailable',
-                                  style: ZipherType.caption)),
-                      ])))),
-          if (expanded && !hide)
-            ConstrainedBox(
-                constraints: BoxConstraints(
-                    maxHeight: MediaQuery.sizeOf(context).height * .30),
-                child: SingleChildScrollView(
-                    padding: const EdgeInsets.fromLTRB(28, 0, 32, 12),
-                    child: Column(children: [
-                      _assetRow(
-                          chain: 'Zcash',
-                          symbol: 'ZEC',
-                          amount: b.total / 1e8,
-                          dollars: zecValue,
-                          onTap: _showPools),
-                      _portfolioDetails(),
-                    ]))),
-        ]);
-      }));
+            final b = _account.poolBalances;
+            final price = _zecUsdPrice;
+            final zecValue = price != null && price > 0 && !_testnet
+                ? b.total / 1e8 * price
+                : null;
+            final total = (zecValue ?? 0) + (_portfolio?.evmTotalUsd ?? 0);
+            // Never show a dollar total that silently counts ZEC as \$0: with a
+            // ZEC balance but no ZEC price, the total is unknown.
+            final hasPrice = _testnet
+                ? false
+                : b.total > 0
+                    ? zecValue != null
+                    : () {
+                        // No ZEC: a total exists if any held asset is priced, or
+                        // if nothing is held at all (an empty wallet is \$0.00).
+                        final held = (_portfolio?.tokens ?? const [])
+                            .where((t) => t.balance > 0);
+                        return held.isEmpty ||
+                            held.any((t) => t.priceAvailable && !t.stale);
+                      }();
+            final expanded = _balanceExpanded &&
+                MediaQuery.viewInsetsOf(context).bottom == 0;
+            final incomplete = (b.total > 0 && zecValue == null) ||
+                (_portfolio != null &&
+                    (!_portfolio!.complete || !_portfolio!.fullyPriced));
+            return Column(children: [
+              Semantics(
+                  button: true,
+                  label: (hide
+                          ? 'Balance hidden. Show balance'
+                          : expanded
+                              ? 'Collapse balance details'
+                              : 'Expand balance details') +
+                      (incomplete ? ', some assets unavailable' : ''),
+                  // No Material ink: a grey rectangle flashed over the hero.
+                  child: InkWell(
+                      splashFactory: NoSplash.splashFactory,
+                      highlightColor: Colors.transparent,
+                      hoverColor: Colors.transparent,
+                      focusColor: Colors.transparent,
+                      onLongPress: _showPools,
+                      onTap: () {
+                        if (hide) {
+                          BalancePrivacy.instance.setHidden(false);
+                          return;
+                        }
+                        setState(() => _balanceExpanded = !_balanceExpanded);
+                        if (_balanceExpanded) _refreshPortfolio();
+                      },
+                      child: Padding(
+                          padding: const EdgeInsets.fromLTRB(28, 22, 28, 22),
+                          child: Column(children: [
+                            if (hide)
+                              Text(BalancePrivacy.mask, style: ZipherType.hero)
+                            else if (!_testnet && !hasPrice && _pricePending)
+                              // Same height as the hero figure so nothing jumps.
+                              SizedBox(
+                                  height: (ZipherType.hero.fontSize ?? 48) *
+                                      (ZipherType.hero.height ?? 1.2),
+                                  child: const Center(
+                                      child: ZipherLoadingDots(
+                                          dotSize: 10,
+                                          semanticLabel:
+                                              'Loading balance value')))
+                            else
+                              FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  child: Text(
+                                      _testnet
+                                          ? '${WalletConversation.formatZec(b.total)} ZEC'
+                                          : hasPrice
+                                              ? _dollars(total)
+                                              : '—',
+                                      style: ZipherType.hero)),
+                            const SizedBox(height: 8),
+                            Text(
+                                hide
+                                    ? 'Balance hidden · tap to show'
+                                    : '${_assetAmount(b.shielded / 1e8)} ZEC available',
+                                style: ZipherType.subhead.copyWith(
+                                    fontFeatures: const [
+                                      FontFeature.tabularFigures()
+                                    ])),
+                            // Change and incoming funds are not lost, only not
+                            // spendable until they confirm.
+                            if (b.unconfirmed > 0 && !hide)
+                              Padding(
+                                  padding: const EdgeInsets.only(top: 5),
+                                  child: Text(
+                                      '${_assetAmount(b.unconfirmed / 1e8)} ZEC pending confirmation',
+                                      style: ZipherType.caption)),
+                            // Sync progress lives in the header's status
+                            // pill; only say when assets are missing.
+                            if (!_testnet && expanded && incomplete)
+                              Padding(
+                                  padding: const EdgeInsets.only(top: 7),
+                                  child: Text('Some assets unavailable',
+                                      style: ZipherType.caption)),
+                          ])))),
+              if (expanded && !hide)
+                ConstrainedBox(
+                    constraints: BoxConstraints(
+                        maxHeight: MediaQuery.sizeOf(context).height * .30),
+                    child: SingleChildScrollView(
+                        padding: const EdgeInsets.fromLTRB(28, 0, 32, 12),
+                        child: Column(children: [
+                          _assetRow(
+                              chain: 'Zcash',
+                              symbol: 'ZEC',
+                              amount: b.total / 1e8,
+                              dollars: zecValue,
+                              onTap: _showPools),
+                          _portfolioDetails(),
+                        ]))),
+            ]);
+          }));
 
   Widget _buildHomeViews(Widget chat) => ListenableBuilder(
       listenable: _swapTracker,
@@ -2773,4 +2874,32 @@ class _Transfer extends ChangeNotifier {
     this.reason = reason;
     notifyListeners();
   }
+}
+
+/// Codes that open their own screen rather than a plain send: agent pairing
+/// (no path: handled by the pairing service), gift links, CipherPay invoices
+/// (checkout link, memo code, or a zcash: request whose memo is a CP- code)
+/// and multi-recipient requests. Null means an ordinary payment.
+({String? path, Object? extra, String event})? specialCodeRoute(String raw,
+    {required bool testnet}) {
+  final code = raw.trim();
+  if (code.startsWith('zipher://pair?')) {
+    return (path: null, extra: null, event: 'agent_pairing');
+  }
+  if (looksLikeGiftLink(code)) {
+    return (path: '/gifts/claim', extra: code, event: 'gift_link');
+  }
+  final invoiceRef = CipherPayClient.extractInvoiceRef(code, testnet: testnet);
+  if (invoiceRef != null) {
+    return (
+      path: '/invoice/pay',
+      extra: InvoicePayArgs(invoiceRef: invoiceRef),
+      event: 'cipherpay_invoice'
+    );
+  }
+  final multi = parseZip321Uri(code);
+  if (multi != null && multi.length > 1) {
+    return (path: '/account/split', extra: multi, event: 'multi_payment');
+  }
+  return null;
 }

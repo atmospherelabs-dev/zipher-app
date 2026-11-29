@@ -190,7 +190,7 @@ void main() {
     await tester.enterText(find.byType(TextField), aa.diversifiedAddress);
     await tester.testTextInput.receiveAction(TextInputAction.send);
     await tester.pumpAndSettle();
-    expect(find.text('How much ZEC would you like to send?'), findsOneWidget);
+    expect(find.text('How much would you like to send? Type ZEC or dollars, like 0.01 or \$5.'), findsOneWidget);
     await tester.enterText(find.byType(TextField), '-1');
     await tester.testTextInput.receiveAction(TextInputAction.send);
     await tester.pumpAndSettle();

@@ -846,77 +846,6 @@ class _TxRowState extends State<_TxRow> {
 
 // ─── TableList metadata (kept for data table view) ──────────
 
-class TableListTxMetadata extends TableListItemMetadata<Tx> {
-  @override
-  List<Widget>? actions(BuildContext context) => null;
-
-  @override
-  Text? headerText(BuildContext context) => null;
-
-  @override
-  void inverseSelection() {}
-
-  @override
-  Widget toListTile(BuildContext context, int index, Tx tx,
-      {void Function(void Function())? setState}) {
-    ZMessage? message;
-    try {
-      message = aa.messages.items.firstWhere((m) => m.txId == tx.id);
-    } on StateError {
-      message = null;
-    }
-    return _TxRow(tx: tx, message: message, index: index);
-  }
-
-  @override
-  List<ColumnDefinition> columns(BuildContext context) {
-    final s = S.of(context);
-    return [
-      ColumnDefinition(field: 'height', label: s.height, numeric: true),
-      ColumnDefinition(
-          field: 'confirmations', label: s.confs, numeric: true),
-      ColumnDefinition(field: 'timestamp', label: s.datetime),
-      ColumnDefinition(field: 'value', label: s.amount),
-      ColumnDefinition(field: 'fullTxId', label: s.txID),
-      ColumnDefinition(field: 'address', label: s.address),
-      ColumnDefinition(field: 'memo', label: s.memo),
-    ];
-  }
-
-  @override
-  DataRow toRow(BuildContext context, int index, Tx tx) {
-    final t = Theme.of(context);
-    final color = amountColor(context, tx.value);
-    var style = t.textTheme.bodyMedium!.copyWith(color: color);
-    style = weightFromAmount(style, tx.value);
-    final a = tx.contact ?? centerTrim(tx.address ?? '');
-    final m = tx.memo?.let((m) => m.substring(0, min(m.length, 32))) ?? '';
-
-    return DataRow.byIndex(
-        index: index,
-        cells: [
-          DataCell(Text("${tx.height}")),
-          DataCell(Text("${tx.confirmations}")),
-          DataCell(Text("${txDateFormat.format(tx.timestamp)}")),
-          DataCell(Text(WalletConversation.formatZec((tx.value * ZECUNIT).round()),
-              style: style, textAlign: TextAlign.left)),
-          DataCell(Text("${tx.txId}")),
-          DataCell(Text("$a")),
-          DataCell(Text("$m")),
-        ],
-        onSelectChanged: (_) => gotoTx(context, index));
-  }
-
-  @override
-  SortConfig2? sortBy(String field) {
-    aa.txs.setSortOrder(field);
-    return aa.txs.order;
-  }
-
-  @override
-  Widget? header(BuildContext context) => null;
-}
-
 // ─── Transaction detail page ────────────────────────────────
 
 class TransactionPage extends StatefulWidget {
@@ -1175,31 +1104,16 @@ class TransactionState extends State<TransactionPage> {
 
               const Gap(24),
 
-              // ── Explorer: private lookup first, public as fallback ──
-              if (!isTestnet) ...[
-                SizedBox(
-                  width: double.infinity,
-                  child: _BottomAction(
-                    label: 'Look Up Privately',
-                    icon: Icons.visibility_off_rounded,
-                    onTap: () => openTxPrivately(tx.fullTxId),
-                  ),
-                ),
-                const Gap(6),
-                const Text(
-                  'ZecBlock’s private explorer can’t see which transaction you look up.',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(fontSize: 12, color: ZipherColors.text40),
-                ),
-                const Gap(12),
-              ],
+              // ── Explorer: ZecBlock's private explorer on mainnet, so the
+              // explorer cannot tell which transaction was looked up ──
               SizedBox(
                 width: double.infinity,
-                child: ZipherButton(
+                child: _BottomAction(
                   label: 'View on ZecBlock',
                   icon: Icons.open_in_new_rounded,
-                  kind: ZipherButtonKind.plain,
-                  onPressed: () => openTxInExplorer(tx.fullTxId),
+                  onTap: () => isTestnet
+                      ? openTxInExplorer(tx.fullTxId)
+                      : openTxPrivately(tx.fullTxId),
                 ),
               ),
 
