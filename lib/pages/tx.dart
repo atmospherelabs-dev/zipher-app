@@ -1175,31 +1175,16 @@ class TransactionState extends State<TransactionPage> {
 
               const Gap(24),
 
-              // ── Explorer: private lookup first, public as fallback ──
-              if (!isTestnet) ...[
-                SizedBox(
-                  width: double.infinity,
-                  child: _BottomAction(
-                    label: 'Look Up Privately',
-                    icon: Icons.visibility_off_rounded,
-                    onTap: () => openTxPrivately(tx.fullTxId),
-                  ),
-                ),
-                const Gap(6),
-                const Text(
-                  'ZecBlock’s private explorer can’t see which transaction you look up.',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(fontSize: 12, color: ZipherColors.text40),
-                ),
-                const Gap(12),
-              ],
+              // ── Explorer: ZecBlock's private explorer on mainnet, so the
+              // explorer cannot tell which transaction was looked up ──
               SizedBox(
                 width: double.infinity,
-                child: ZipherButton(
+                child: _BottomAction(
                   label: 'View on ZecBlock',
                   icon: Icons.open_in_new_rounded,
-                  kind: ZipherButtonKind.plain,
-                  onPressed: () => openTxInExplorer(tx.fullTxId),
+                  onTap: () => isTestnet
+                      ? openTxInExplorer(tx.fullTxId)
+                      : openTxPrivately(tx.fullTxId),
                 ),
               ),
 
