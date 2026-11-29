@@ -4,16 +4,11 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:zipher/main.dart';
-import 'package:flutter_local_notifications/flutter_local_notifications.dart';
-import '../init.dart' show flutterLocalNotificationsPlugin;
-import 'package:binary/binary.dart';
-import 'package:collection/collection.dart';
 import 'package:another_flushbar/flushbar_helper.dart';
 import 'package:decimal/decimal.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:get_it/get_it.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import 'package:local_auth/local_auth.dart';
@@ -116,71 +111,6 @@ String decimalToString(double x) {
   return decimalFormat(x, d);
 }
 
-Future<bool> showMessageBox2(BuildContext context, String title, String content,
-    {String? label, bool dismissable = true}) async {
-  final s = S.of(context);
-  final confirm = await showDialog<bool>(
-      context: context,
-      barrierDismissible: dismissable,
-      builder: (context) => Dialog(
-            backgroundColor: ZipherColors.surface,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(ZipherRadius.xl),
-              side: BorderSide(
-                color: ZipherColors.borderSubtle,
-              ),
-            ),
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(24, 28, 24, 20),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Container(
-                    width: 44,
-                    height: 44,
-                    decoration: BoxDecoration(
-                      color: ZipherColors.cyan.withValues(alpha: 0.08),
-                      shape: BoxShape.circle,
-                    ),
-                    child: Icon(
-                      Icons.info_outline_rounded,
-                      size: 22,
-                      color: ZipherColors.cyan.withValues(alpha: 0.6),
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  Text(
-                    title,
-                    style: TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w600,
-                      color: ZipherColors.text90,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    content,
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontSize: 13,
-                      color: ZipherColors.text40,
-                      height: 1.4,
-                    ),
-                  ),
-                  if (dismissable) ...[
-                    const SizedBox(height: 20),
-                    ZipherButton(
-                      label: label ?? s.ok,
-                      onPressed: () => GoRouter.of(context).pop(true),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-          ));
-  return confirm ?? false;
-}
-
 mixin WithLoadingAnimation<T extends StatefulWidget> on State<T> {
   bool loading = false;
 
@@ -253,36 +183,6 @@ String? paymentURIValidator(String? v) {
     return s.invalidPaymentURI;
   }
   return null;
-}
-
-/// Generate a list of [n] colors based on [color] with hue variation.
-List<Color> getPalette(Color color, int n) {
-  final count = max(n, 1);
-  final hsl = HSLColor.fromColor(color);
-  return List.generate(count, (i) {
-    final hueShift = (i * 360.0 / count) + hsl.hue;
-    return HSLColor.fromAHSL(
-      1.0,
-      hueShift % 360.0,
-      (hsl.saturation * 0.9).clamp(0.0, 1.0),
-      (hsl.lightness * 0.85 + 0.1).clamp(0.0, 1.0),
-    ).toColor();
-  });
-}
-
-int numPoolsOf(int v) => Uint8(v).bitsSet;
-
-int poolOf(int v) {
-  switch (v) {
-    case 1:
-      return 0;
-    case 2:
-      return 1;
-    case 4:
-      return 2;
-    default:
-      return 0;
-  }
 }
 
 Future<bool> authBarrier(BuildContext context,
@@ -518,14 +418,6 @@ String centerTrim(String v, {int leading = 2, int length = 16}) {
 //   return v.substring(v.length - len);
 // }
 
-String getPrivacyLevel(BuildContext context, int level) {
-  final s = S.of(context);
-  final privacyLevels = [s.veryLow, s.low, s.medium, s.high];
-  return privacyLevels[level];
-}
-
-bool isMobile() => Platform.isAndroid || Platform.isIOS;
-
 Future<String> getDataPath() async {
   if (Platform.isAndroid) {
     return (await getApplicationDocumentsDirectory()).parent.path;
@@ -698,41 +590,9 @@ Color amountColor(BuildContext context, num a) {
   return ZipherColors.textPrimary;
 }
 
-TextStyle weightFromAmount(TextStyle style, num v) {
-  final value = v.abs();
-  final coin = coins[aa.coin];
-  final style2 = style.copyWith(fontFeatures: [FontFeature.tabularFigures()]);
-  if (value >= coin.weights[2])
-    return style2.copyWith(fontWeight: FontWeight.w800);
-  else if (value >= coin.weights[1])
-    return style2.copyWith(fontWeight: FontWeight.w600);
-  else if (value >= coin.weights[0])
-    return style2.copyWith(fontWeight: FontWeight.w400);
-  return style2.copyWith(fontWeight: FontWeight.w200);
-}
-
 final DateFormat todayDateFormat = DateFormat("HH:mm");
 final DateFormat monthDateFormat = DateFormat("MMMd");
 final DateFormat longAgoDateFormat = DateFormat("yy-MM-dd");
-
-String humanizeDateTime(BuildContext context, DateTime datetime) {
-  final messageDate = datetime.toLocal();
-  final now = DateTime.now();
-  final justNow = now.subtract(Duration(minutes: 1));
-  final midnight = DateTime(now.year, now.month, now.day);
-  final year = DateTime(now.year, 1, 1);
-
-  String dateString;
-  if (justNow.isBefore(messageDate))
-    dateString = S.of(context).now;
-  else if (midnight.isBefore(messageDate))
-    dateString = todayDateFormat.format(messageDate);
-  else if (year.isBefore(messageDate))
-    dateString = monthDateFormat.format(messageDate);
-  else
-    dateString = longAgoDateFormat.format(messageDate);
-  return dateString;
-}
 
 Future<double?> getFxRate(String coin, String fiat) async {
   final base = "api.coingecko.com";
@@ -830,16 +690,6 @@ FormFieldValidator<T> composeOr<T>(List<FormFieldValidator<T>> validators) {
   };
 }
 
-class PoolBitSet {
-  static Set<int> toSet(int pools) {
-    return List.generate(3, (index) => pools & (1 << index) != 0 ? index : null)
-        .nonNulls
-        .toSet();
-  }
-
-  static int fromSet(Set<int> poolSet) => poolSet.map((p) => 1 << p).sum;
-}
-
 /// Simple account model (replaces old FlatBuffer Account).
 class Account {
   final int coin;
@@ -861,40 +711,8 @@ class Contact {
   Contact({required this.id, this.name, this.address, this.chainId});
 }
 
-List<Account> getAllAccounts() {
-  if (aa.id == 0) return [];
-  return [
-    Account(
-      coin: aa.coin,
-      id: aa.id,
-      name: aa.name,
-      balance: aa.poolBalances.confirmed,
-    ),
-  ];
-}
-
 Future<List<WalletProfile>> getAllWallets() {
   return WalletRegistry.instance.getAll();
-}
-
-void showLocalNotification({required int id, String? title, String? body}) {
-  const androidDetails = AndroidNotificationDetails(
-    APP_NAME,
-    APP_NAME,
-    channelDescription: 'Notifications for $APP_NAME',
-    importance: Importance.high,
-    priority: Priority.high,
-  );
-  const details = NotificationDetails(
-    android: androidDetails,
-    iOS: DarwinNotificationDetails(),
-  );
-  flutterLocalNotificationsPlugin.show(id, title, body, details);
-}
-
-String? isValidUA(int uaType) {
-  if (uaType == 1) return GetIt.I<S>().invalidAddress;
-  return null;
 }
 
 // ═══════════════════════════════════════════════════════════
@@ -1083,19 +901,6 @@ bool pendingOutgoingAnonymous = false;
 /// In-memory cache: full tx hash → CachedOutgoingMemo (per-account).
 /// Loaded from SQLite on account switch for fast synchronous reads.
 Map<String, CachedOutgoingMemo> _outgoingMemos = {};
-int _loadedCoin = -1;
-int _loadedAccount = -1;
-
-/// Load (or reload) sent memos for the given account from the DB.
-/// Call at startup and on every account switch.
-Future<void> loadOutgoingMemos({int? coin, int? accountId}) async {
-  final c = coin ?? aa.coin;
-  final id = accountId ?? aa.id;
-  if (c == _loadedCoin && id == _loadedAccount) return;
-  _loadedCoin = c;
-  _loadedAccount = id;
-  _outgoingMemos = await SentMemosDb.getAllForAccount(c, id);
-}
 
 /// Call after signAndBroadcast returns the full tx hash.
 Future<void> commitOutgoingMemo(String fullTxHash) async {

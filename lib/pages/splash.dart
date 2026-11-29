@@ -646,10 +646,6 @@ Future<void> _migrateLegacyWallet(
 
 StreamSubscription? subUniLinks;
 
-bool setActiveAccountOf(int coin) {
-  return aa.id != 0;
-}
-
 void handleUri(Uri uri) async {
   final raw = uri.toString();
 

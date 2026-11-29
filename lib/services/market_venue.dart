@@ -30,19 +30,6 @@ enum MarketVenue {
       };
 }
 
-/// Explicit flow state for prediction-market UX (replaces ad-hoc null flags).
-///
-/// - [discovery]: "find markets" / search — which API to query.
-/// - [trading]: bet without id, portfolio, sell — which venue the user says they use.
-class PredictionMarketFlowState {
-  MarketVenue discovery = MarketVenue.unset;
-  MarketVenue trading = MarketVenue.unset;
-
-  void resetDiscovery() => discovery = MarketVenue.unset;
-
-  void resetTrading() => trading = MarketVenue.unset;
-}
-
 // --- Polymarket quality (Rust = source of truth) ------------------------------
 
 /// Same tradability rules as `zipher-cli polymarket list` / `polymarket_market_passes_quality`.

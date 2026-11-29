@@ -10,14 +10,11 @@ import 'package:showcaseview/showcaseview.dart';
 import 'pages/accounts/swap/history.dart';
 import 'pages/faucet.dart';
 import 'pages/swap_status.dart';
-import 'pages/more/cold.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
 import 'accounts.dart';
 import 'coin/coins.dart';
-import 'pages/accounts/manager.dart';
-import 'pages/accounts/new_import.dart';
 import 'pages/accounts/restore.dart';
 import 'pages/accounts/pay_uri.dart';
 import 'pages/accounts/rescan.dart';
@@ -39,7 +36,6 @@ import 'pages/cipherpay/invoice_status.dart';
 import 'pages/frost/frost_create.dart';
 import 'pages/frost/frost_join.dart';
 import 'pages/frost/frost_approve.dart';
-import 'pages/frost/frost_recovery.dart';
 import 'pages/frost/frost_sign_coordinator.dart';
 import 'pages/frost/frost_hub.dart';
 import 'pages/hitl/hitl_approve.dart';
@@ -55,7 +51,6 @@ import 'pages/splash.dart';
 import 'pages/welcome.dart';
 import 'pages/settings.dart';
 import 'pages/utils.dart';
-import 'store2.dart';
 import 'zipher_theme.dart';
 
 final rootNavigatorKey = GlobalKey<NavigatorState>();
@@ -156,11 +151,6 @@ final router = GoRouter(
                   ],
                 ),
                 GoRoute(
-                  path: 'txplan',
-                  builder: (context, state) =>
-                      const UnavailablePage('Legacy transaction signing'),
-                ),
-                GoRoute(
                   path: 'submit_tx',
                   builder: (context, state) {
                     final review = state.extra;
@@ -178,11 +168,6 @@ final router = GoRouter(
                   path: 'broadcast_tx',
                   builder: (context, state) =>
                       const UnavailablePage('Legacy transaction broadcast'),
-                ),
-                GoRoute(
-                  path: 'export_raw_tx',
-                  builder: (context, state) =>
-                      ExportUnsignedTxPage(state.extra as String),
                 ),
                 GoRoute(
                   path: 'rescan',
@@ -205,27 +190,11 @@ final router = GoRouter(
                       path: 'contacts',
                       builder: (context, state) => ContactsPage(main: false),
                     ),
-                    GoRoute(
-                      path: 'accounts',
-                      builder: (context, state) =>
-                          AccountManagerPage(main: false),
-                    ),
                   ],
                 ),
                 GoRoute(
                   path: 'pay_uri',
                   builder: (context, state) => PaymentURIPage(),
-                ),
-                GoRoute(
-                  path: 'action',
-                  redirect: (context, state) {
-                    final intent = state.uri.queryParameters['intent'];
-                    return Uri(
-                            path: '/account',
-                            queryParameters:
-                                intent == null ? null : {'intent': intent})
-                        .toString();
-                  },
                 ),
                 GoRoute(
                   path: 'split',
@@ -274,78 +243,17 @@ final router = GoRouter(
                 builder: (context, state) => MorePage(),
                 routes: [
                   GoRoute(
-                      path: 'account_manager',
-                      builder: (context, state) =>
-                          AccountManagerPage(main: true),
-                      routes: [
-                        GoRoute(
-                            path: 'new',
-                            builder: (context, state) => NewImportAccountPage(
-                                first: false,
-                                seedInfo: state.extra as SeedInfo?)),
-                      ]),
-                  GoRoute(
-                      path: 'cold',
-                      builder: (context, state) => PlaceHolderPage('Cold'),
-                      routes: [
-                        GoRoute(
-                          path: 'sign',
-                          builder: (context, state) => const UnavailablePage(
-                              'Legacy transaction signing'),
-                        ),
-                        GoRoute(
-                          path: 'signed',
-                          builder: (context, state) =>
-                              SignedTxPage(state.extra as String),
-                        ),
-                        GoRoute(
-                          path: 'broadcast',
-                          builder: (context, state) => const UnavailablePage(
-                              'Legacy transaction broadcast'),
-                        ),
-                      ]),
-                  GoRoute(
-                    path: 'batch_backup',
-                    builder: (context, state) =>
-                        const UnavailablePage('App data backup'),
-                  ),
-                  GoRoute(
                     path: 'backup',
                     builder: (context, state) => BackupPage(),
-                    routes: [
-                      GoRoute(
-                        path: 'keygen',
-                        builder: (context, state) =>
-                            const UnavailablePage('Backup key generation'),
-                      ),
-                    ],
+                    routes: [],
                   ),
                   GoRoute(
                     path: 'rescan',
                     builder: (context, state) => RescanPage(),
                   ),
                   GoRoute(
-                    path: 'rewind',
-                    builder: (context, state) => RescanPage(),
-                  ),
-                  GoRoute(
-                    path: 'keytool',
-                    builder: (context, state) =>
-                        const UnavailablePage('Key derivation tool'),
-                  ),
-                  GoRoute(
-                    path: 'sweep',
-                    builder: (context, state) =>
-                        const UnavailablePage('Private key sweep'),
-                  ),
-                  GoRoute(
                     path: 'debug_log',
                     builder: (context, state) => const DebugLogPage(),
-                  ),
-                  GoRoute(
-                    path: 'governance',
-                    builder: (context, state) =>
-                        const UnavailablePage('Governance voting'),
                   ),
                   GoRoute(
                     path: 'ironwood',
@@ -416,10 +324,6 @@ final router = GoRouter(
       builder: (context, state) => WelcomePage(),
     ),
     GoRoute(
-      path: '/first_account',
-      builder: (context, state) => NewImportAccountPage(first: true),
-    ),
-    GoRoute(
       path: '/settings',
       parentNavigatorKey: rootNavigatorKey,
       pageBuilder: (context, state) {
@@ -461,13 +365,11 @@ final router = GoRouter(
     ),
     GoRoute(
       path: '/gifts/sent',
-      builder: (context, state) =>
-          GiftSentPage(gift: state.extra as SentGift),
+      builder: (context, state) => GiftSentPage(gift: state.extra as SentGift),
     ),
     GoRoute(
       path: '/gifts/claim',
-      builder: (context, state) =>
-          GiftClaimPage(link: state.extra as String),
+      builder: (context, state) => GiftClaimPage(link: state.extra as String),
     ),
     GoRoute(
       path: '/invoice/status',
@@ -539,14 +441,6 @@ final router = GoRouter(
         }
         return _slideUpPage(const Scaffold(), state);
       },
-    ),
-    GoRoute(
-      path: '/frost/recovery',
-      pageBuilder: (context, state) => _slideUpPage(
-          FrostRecoveryPage(
-            walletId: state.uri.queryParameters['walletId'] ?? '',
-          ),
-          state),
     ),
     GoRoute(
       path: '/frost/sign',
@@ -737,21 +631,3 @@ class _ScaffoldBar extends State<ScaffoldBar> {
   }
 }
 
-class PlaceHolderPage extends StatelessWidget {
-  final String title;
-  final Widget? child;
-  PlaceHolderPage(this.title, {this.child});
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: ZipherColors.bg,
-      body: Column(
-        children: [
-          ZipherWidgets.pageHeader(context, title),
-          if (child != null) Expanded(child: child!),
-        ],
-      ),
-    );
-  }
-}
