@@ -1,4 +1,14 @@
 # Retained compatibility cfg for the older wallet SDK. Common 4 exposes NU7
 # (including its real activation schedule and V6 branch) without an unstable flag.
+#
+# curve25519-dalek 4.1.3 (via arti, ed25519-dalek, snow and xeddsa, which all
+# require ^4) has no 4.x fix for RUSTSEC-2026-0620, an arithmetic bug in its
+# nightly-only AVX-512 backend. The advisory's workaround for 4.0.0-4.1.3 is to
+# force the serial backend. scripts/verify-dependency-security.py accepts that
+# finding only while this flag is set. CARGO_ENCODED_RUSTFLAGS (set by Android
+# builds) replaces these flags; those targets are ARM, where no AVX-512 exists.
 [build]
-rustflags = ["--cfg", "zcash_unstable=\"nu6.3\""]
+rustflags = [
+    "--cfg", "zcash_unstable=\"nu6.3\"",
+    "--cfg", "curve25519_dalek_backend=\"serial\"",
+]

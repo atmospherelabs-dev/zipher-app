@@ -44,7 +44,35 @@ def validate_sqlite_source(package, repo_root):
     except (OSError, KeyError, TypeError):
         return ["Cannot verify the vendored libsqlite3-sys source."]
     return []
-RSA_CHECKSUM = "2389407c34c6039d7c8740520ec758090883c5b92df93a5edada2779256bf2e0"
+
+
+# RUSTSEC-2026-0620 affects curve25519-dalek 4.0.0-4.1.3 only on its AVX-512
+# backend (nightly compiler plus avx512ifma/avx512vl CPU). Only 5.1.0 is fixed,
+# and arti, ed25519-dalek, snow and xeddsa require ^4. Accept that one finding
+# only for 4.1.3 and only while the build forces the serial backend, the
+# advisory's documented workaround for these versions.
+DALEK_ADVISORY = "RUSTSEC-2026-0620"
+DALEK_VERSION = "4.1.3"
+DALEK_SERIAL_CFG = 'curve25519_dalek_backend="serial"'
+
+
+def validate_dalek_backend(repo_root):
+    """Require rust/.cargo/config.toml to force curve25519-dalek's serial backend."""
+    try:
+        import tomllib
+        config = tomllib.loads((repo_root / "rust/.cargo/config.toml").read_text())
+        flags = config["build"]["rustflags"]
+        if not isinstance(flags, list):
+            raise TypeError()
+    except (ImportError, OSError, ValueError, KeyError, TypeError):
+        return ["Cannot read build.rustflags from rust/.cargo/config.toml."]
+    if not any(flags[i] == "--cfg" and flags[i + 1] == DALEK_SERIAL_CFG
+               for i in range(len(flags) - 1)):
+        return [f"curve25519-dalek must be built with --cfg {DALEK_SERIAL_CFG} ({DALEK_ADVISORY})."]
+    return []
+
+
+RSA_CHECKSUM ="2389407c34c6039d7c8740520ec758090883c5b92df93a5edada2779256bf2e0"
 
 
 def validate_rsa_source(package, repo_root):
@@ -81,7 +109,7 @@ def validate_rsa_source(package, repo_root):
     return []
 
 
-def validate_audit(audit, rsa_verified=False, sqlite_verified=False):
+def validate_audit(audit, rsa_verified=False, sqlite_verified=False, dalek_serial=False):
     """Keep fresh advisory failures visible, including the stale RSA record."""
     try:
         findings = audit["vulnerabilities"]["list"]
@@ -99,6 +127,10 @@ def validate_audit(audit, rsa_verified=False, sqlite_verified=False):
                 continue
             if sqlite_verified and (advisory, package["name"], package["version"]) == (
                 SQLITE_ADVISORY, "libsqlite3-sys", SQLITE_VERSION
+            ):
+                continue
+            if dalek_serial and (advisory, package["name"], package["version"]) == (
+                DALEK_ADVISORY, "curve25519-dalek", DALEK_VERSION
             ):
                 continue
             errors.append(f"Unresolved advisory: {advisory} {package['name']} {package['version']}.")
@@ -235,15 +267,17 @@ def main(argv):
                 and not validate_sqlite_source(package, Path(__file__).resolve().parent.parent)
                 for package in metadata["packages"]
             )
+            dalek_serial = not validate_dalek_backend(Path(__file__).resolve().parent.parent)
             audit = json.loads(Path(argv[2]).read_text())
             errors.extend(validate_audit(audit, rsa_verified=rsa_verified,
-                                         sqlite_verified=sqlite_verified))
+                                         sqlite_verified=sqlite_verified,
+                                         dalek_serial=dalek_serial))
         except (OSError, ValueError, KeyError, TypeError) as error:
             errors.append(f"Cannot read fresh audit report: {error}")
     if errors:
         sys.exit("\n".join(errors))
     if len(argv) == 3 and audit["vulnerabilities"]["list"]:
-        print("RustSec findings matched only by version were checked against reviewed source: RSA's November fix and SQLCipher 4.20 / SQLite 3.54.1 in libsqlite3-sys.")
+        print("RustSec findings matched only by version were checked against reviewed source: RSA's November fix, SQLCipher 4.20 / SQLite 3.54.1 in libsqlite3-sys, and curve25519-dalek 4.1.3 forced to its serial backend.")
     print("Verified reviewed rustls/rmcp/archive versions, safe optional Rust zip, stdio-only MCP, and the authoritative rust/ workspace.")
 
 
