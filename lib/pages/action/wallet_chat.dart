@@ -458,7 +458,7 @@ class _WalletChatState extends State<_WalletChat> with WidgetsBindingObserver {
                               if (!_testnet && _zecUsdPrice != null)
                                 for (final d in const [5, 20, 50])
                                   ZChatShortcut(
-                                      icon: Icons.attach_money_rounded,
+                                      icon: null,
                                       label: '\$$d',
                                       secondary: true,
                                       onTap:

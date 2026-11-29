@@ -114,7 +114,8 @@ class _LongValueState extends State<_LongValue> {
 }
 
 class ZChatShortcut extends StatelessWidget {
-  final IconData icon;
+  /// Null for a text-only chip (e.g. "\$5", where an icon would repeat it).
+  final IconData? icon;
   final Widget? leading;
   final bool secondary;
   final String label;
@@ -144,15 +145,17 @@ class ZChatShortcut extends StatelessWidget {
                         // mutes the icon.
                         decoration: ZipherGlass.decoration(),
                         child: Row(mainAxisSize: MainAxisSize.min, children: [
-                          leading ??
-                              Icon(icon,
-                                  size: 16,
-                                  color: onTap == null
-                                      ? ZipherColors.text20
-                                      : secondary
-                                          ? ZipherColors.text40
-                                          : ZipherColors.cyan),
-                          const SizedBox(width: 6),
+                          if (leading != null || icon != null) ...[
+                            leading ??
+                                Icon(icon,
+                                    size: 16,
+                                    color: onTap == null
+                                        ? ZipherColors.text20
+                                        : secondary
+                                            ? ZipherColors.text40
+                                            : ZipherColors.cyan),
+                            const SizedBox(width: 6),
+                          ],
                           Text(label,
                               style: TextStyle(
                                   color: onTap == null
