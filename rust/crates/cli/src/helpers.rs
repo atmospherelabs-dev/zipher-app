@@ -640,7 +640,22 @@ pub async fn auto_open(cfg: &Config) -> Result<()> {
             cfg.data_dir
         ));
     }
+    // Reopening resets the process's sync progress; keep the open wallet.
+    if zipher_engine::wallet::is_open_at(&cfg.data_dir).await {
+        return Ok(());
+    }
     zipher_engine::wallet::open(&cfg.data_dir, &cfg.server_url, cfg.network, None).await
+}
+
+/// After a sync pass and reopen, `SYNC_PROGRESS` is empty again. Record the
+/// wallet's actual scanned height against a fresh tip so spend paths'
+/// `ensure_synced` sees the real state (and still refuses if it is behind).
+async fn record_progress(cfg: &Config) {
+    let synced = zipher_engine::query::get_synced_height().await.unwrap_or(0);
+    let latest = zipher_engine::wallet::fetch_latest_height(&cfg.server_url)
+        .await
+        .unwrap_or(0) as u32;
+    zipher_engine::sync::set_progress(synced, latest).await;
 }
 
 // ---------------------------------------------------------------------------
@@ -681,6 +696,7 @@ pub async fn force_sync(cfg: &Config) -> Result<()> {
     zipher_engine::sync::stop().await;
     zipher_engine::wallet::close().await;
     auto_open(cfg).await?;
+    record_progress(cfg).await;
     Ok(())
 }
 
@@ -750,6 +766,7 @@ pub async fn sync_if_needed(cfg: &Config) -> Result<()> {
         zipher_engine::sync::stop().await;
         zipher_engine::wallet::close().await;
         auto_open(cfg).await?;
+        record_progress(cfg).await;
     }
 
     Ok(())
