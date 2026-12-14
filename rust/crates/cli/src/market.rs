@@ -5,6 +5,89 @@ use crate::helpers::*;
 use crate::{print_ok, Config};
 use secrecy::ExposeSecret;
 
+const ZERO_BYTES32: &str = "0x0000000000000000000000000000000000000000000000000000000000000000";
+
+fn resolve_builder_code(raw: Option<&str>) -> Result<String> {
+    let Some(trimmed) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(ZERO_BYTES32.to_string());
+    };
+    let hex_str = trimmed
+        .strip_prefix("0x")
+        .or_else(|| trimmed.strip_prefix("0X"))
+        .ok_or_else(|| {
+            anyhow::anyhow!(
+                "Invalid POLY_BUILDER_CODE {:?}: expected 0x-prefixed 32-byte (64 hex chars) bytes32 value",
+                trimmed
+            )
+        })?;
+    if hex_str.len() != 64 || !hex_str.bytes().all(|b| b.is_ascii_hexdigit()) {
+        anyhow::bail!(
+            "Invalid POLY_BUILDER_CODE {:?}: expected 0x-prefixed 32-byte (64 hex chars) bytes32 value",
+            trimmed
+        );
+    }
+    Ok(format!("0x{}", hex_str.to_ascii_lowercase()))
+}
+
+fn resolve_builder_code_from_env() -> Result<String> {
+    let val = std::env::var("POLY_BUILDER_CODE").ok();
+    resolve_builder_code(val.as_deref())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_signed_clob_order_body(
+    seed: &str,
+    api_key: &str,
+    address: &str,
+    token_id: &str,
+    maker_amount: &str,
+    taker_amount: &str,
+    side_int: u8,
+    side_label: &str,
+    salt: &str,
+    timestamp: &str,
+    neg_risk: bool,
+    builder_code: &str,
+) -> Result<(
+    zipher_engine::polymarket::PolymarketOrder,
+    String,
+    serde_json::Value,
+)> {
+    let order = zipher_engine::polymarket::PolymarketOrder {
+        salt: salt.to_string(),
+        maker: address.to_string(),
+        signer: address.to_string(),
+        token_id: token_id.to_string(),
+        maker_amount: maker_amount.to_string(),
+        taker_amount: taker_amount.to_string(),
+        side: side_int,
+        signature_type: 0,
+        timestamp: timestamp.to_string(),
+        metadata: ZERO_BYTES32.to_string(),
+        builder: builder_code.to_string(),
+    };
+    let signature = zipher_engine::polymarket::sign_order(seed, &order, neg_risk)?;
+    let order_body = serde_json::json!({
+        "order": {
+            "salt": salt.parse::<i64>().unwrap_or(0),
+            "maker": address,
+            "signer": address,
+            "tokenId": token_id,
+            "makerAmount": maker_amount,
+            "takerAmount": taker_amount,
+            "side": side_label.to_uppercase(),
+            "signatureType": 0,
+            "timestamp": timestamp,
+            "metadata": ZERO_BYTES32,
+            "builder": builder_code,
+            "signature": signature,
+        },
+        "owner": api_key,
+        "orderType": "GTC",
+    });
+    Ok((order, signature, order_body))
+}
+
 // ---------------------------------------------------------------------------
 // OWS subprocess helper
 // ---------------------------------------------------------------------------
@@ -449,47 +532,26 @@ pub async fn cmd_polymarket_test_order(
         .duration_since(std::time::UNIX_EPOCH)?
         .as_secs())
     .to_string();
-    let zero_bytes32 = "0x0000000000000000000000000000000000000000000000000000000000000000";
+    let builder_code = resolve_builder_code_from_env()?;
 
-    let order = zipher_engine::polymarket::PolymarketOrder {
-        salt: salt.clone(),
-        maker: address.clone(),
-        signer: address.clone(),
-        token_id: token_id.clone(),
-        maker_amount: m_raw.clone(),
-        taker_amount: t_raw.clone(),
-        side: side_int,
-        signature_type: 0,
-        timestamp: timestamp.clone(),
-        metadata: zero_bytes32.to_string(),
-        builder: zero_bytes32.to_string(),
-    };
+    let (order, signature, order_body) = build_signed_clob_order_body(
+        seed,
+        api_key,
+        &address,
+        &token_id,
+        &m_raw,
+        &t_raw,
+        side_int,
+        &side,
+        &salt,
+        &timestamp,
+        neg_risk,
+        &builder_code,
+    )?;
 
     eprintln!("   Order: {:?}", order);
-
-    let signature = zipher_engine::polymarket::sign_order(seed, &order, neg_risk)?;
     eprintln!("   Signature: {}...", &signature[..signature.len().min(20)]);
     eprintln!();
-
-    // 4. Build JSON body (raw integer amounts, same as EIP-712)
-    let order_body = serde_json::json!({
-        "order": {
-            "salt": salt.parse::<i64>().unwrap_or(0),
-            "maker": address,
-            "signer": address,
-            "tokenId": token_id,
-            "makerAmount": m_raw,
-            "takerAmount": t_raw,
-            "side": side.to_uppercase(),
-            "signatureType": 0,
-            "timestamp": timestamp,
-            "metadata": zero_bytes32,
-            "builder": zero_bytes32,
-            "signature": signature,
-        },
-        "owner": api_key,
-        "orderType": "GTC",
-    });
 
     eprintln!("[4] Posting order to CLOB...");
     eprintln!("   Body: {}", serde_json::to_string_pretty(&order_body)?);
@@ -835,36 +897,24 @@ pub async fn cmd_polymarket_full_bet(
         .duration_since(std::time::UNIX_EPOCH)?
         .as_secs()
         .to_string();
-    let zero_bytes32 = "0x0000000000000000000000000000000000000000000000000000000000000000";
-
-    let order = zipher_engine::polymarket::PolymarketOrder {
-        salt: salt.clone(),
-        maker: address.clone(),
-        signer: address.clone(),
-        token_id: token_id.clone(),
-        maker_amount: m_raw.clone(),
-        taker_amount: t_raw.clone(),
-        side: side_int,
-        signature_type: 0,
-        timestamp: timestamp.clone(),
-        metadata: zero_bytes32.to_string(),
-        builder: zero_bytes32.to_string(),
-    };
-    let signature = zipher_engine::polymarket::sign_order(&seed, &order, neg_risk)?;
+    let builder_code = resolve_builder_code_from_env()?;
 
     // -- Post order --
     eprintln!("[8] Posting order...");
-    let order_body = serde_json::json!({
-        "order": {
-            "salt": salt.parse::<i64>().unwrap_or(0),
-            "maker": address, "signer": address, "tokenId": token_id,
-            "makerAmount": m_raw, "takerAmount": t_raw,
-            "side": side.to_uppercase(), "signatureType": 0,
-            "timestamp": timestamp, "metadata": zero_bytes32, "builder": zero_bytes32,
-            "signature": signature,
-        },
-        "owner": api_key, "orderType": "GTC",
-    });
+    let (_order, _signature, order_body) = build_signed_clob_order_body(
+        &seed,
+        api_key,
+        &address,
+        &token_id,
+        &m_raw,
+        &t_raw,
+        side_int,
+        &side,
+        &salt,
+        &timestamp,
+        neg_risk,
+        &builder_code,
+    )?;
 
     let body_str = serde_json::to_string(&order_body)?;
     let hmac_ts = std::time::SystemTime::now()
@@ -920,4 +970,85 @@ pub async fn cmd_polymarket_full_bet(
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TEST_MNEMONIC: &str = "test test test test test test test test test test test junk";
+
+    #[test]
+    fn resolve_builder_code_defaults_and_normalizes_opt_in_hex() {
+        assert_eq!(resolve_builder_code(None).unwrap(), ZERO_BYTES32);
+        assert_eq!(resolve_builder_code(Some("")).unwrap(), ZERO_BYTES32);
+        assert_eq!(
+            resolve_builder_code(Some("   \t\n ")).unwrap(),
+            ZERO_BYTES32
+        );
+
+        let mixed = "  0X0123456789ABCDEF0123456789abcdef0123456789abcdef0123456789ABCDEF \n";
+        let lower = "0x0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        assert_eq!(resolve_builder_code(Some(mixed)).unwrap(), lower);
+        assert_eq!(resolve_builder_code(Some(lower)).unwrap(), lower);
+    }
+
+    #[test]
+    fn resolve_builder_code_rejects_malformed_inputs() {
+        for bad in [
+            "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+            "0x1234",
+            "0x1111111111111111111111111111111111111111",
+            "0xzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz",
+        ] {
+            assert!(
+                resolve_builder_code(Some(bad)).is_err(),
+                "expected err for {bad:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn signed_clob_order_body_keeps_struct_and_wire_builder_in_sync() {
+        let addr = zipher_engine::ows::derive_evm_address(TEST_MNEMONIC).unwrap();
+        let builder = "0x0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+        let (order_zero, sig_zero, body_zero) = build_signed_clob_order_body(
+            TEST_MNEMONIC,
+            "api-key",
+            &addr,
+            "123456789",
+            "5000000",
+            "10000000",
+            0,
+            "BUY",
+            "12345",
+            "1700000000",
+            false,
+            ZERO_BYTES32,
+        )
+        .unwrap();
+        let (order_attr, sig_attr, body_attr) = build_signed_clob_order_body(
+            TEST_MNEMONIC,
+            "api-key",
+            &addr,
+            "123456789",
+            "5000000",
+            "10000000",
+            0,
+            "BUY",
+            "12345",
+            "1700000000",
+            false,
+            builder,
+        )
+        .unwrap();
+
+        assert_eq!(order_zero.builder, ZERO_BYTES32);
+        assert_eq!(body_zero["order"]["builder"], ZERO_BYTES32);
+        assert_eq!(order_attr.builder, builder);
+        assert_eq!(body_attr["order"]["builder"], builder);
+        assert_eq!(body_attr["order"]["signature"], sig_attr);
+        assert_ne!(sig_attr, sig_zero);
+    }
 }
