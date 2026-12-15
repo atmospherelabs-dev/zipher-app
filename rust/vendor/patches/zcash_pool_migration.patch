@@ -1,3 +1,4 @@
+diff --color -ruN zcash_pool_migration/Cargo.toml /Users/imaginarium/code/zipher-app/.claude/worktrees/nu8-common-7/rust/vendor/zcash_pool_migration/Cargo.toml
 --- a/Cargo.toml
 +++ b/Cargo.toml
 @@ -98,7 +98,7 @@
@@ -14,18 +15,15 @@
  
  [dependencies.orchard]
 -version = "0.16"
--optional = true
--default-features = false
--
-+version = "=4.0.0"
-+optional = true
-+default-features = false
-+
++version = "=7.0.0-rc.1"
+ optional = true
+ default-features = false
+ 
 +package = "zakura-orchard"
 +features = ["wallet", "backend-halo2"]
  [dependencies.pczt]
 -version = "0.10"
-+version = "=0.1.0-rc9"
++version = "=0.2.0-rc.1"
  features = [
      "io-finalizer",
      "orchard",
@@ -55,31 +53,24 @@
  [dependencies.zcash_keys]
 -version = "0.17"
 -features = ["orchard"]
--optional = true
--default-features = false
--
-+version = "=4.0.0"
++version = "=7.0.0-rc.1"
 +features = ["zip32-addresses", "wallet", "backend-halo2", "orchard"]
-+optional = true
-+default-features = false
-+
+ optional = true
+ default-features = false
+ 
 +package = "zakura-keys"
  [dependencies.zcash_primitives]
 -version = "0.31"
--default-features = false
--
-+version = "=4.0.0"
-+default-features = false
-+
++version = "=7.0.0-rc.1"
+ default-features = false
+ 
 +package = "zakura-primitives"
 +features = ["wallet", "backend-halo2"]
  [dependencies.zcash_protocol]
 -version = "0.11"
--default-features = false
--
-+version = "=4.0.0"
-+default-features = false
-+
++version = "=7.0.0-rc.1"
+ default-features = false
+ 
 +package = "zakura-protocol"
  [dependencies.zip32]
 -version = "0.3"
@@ -94,7 +85,7 @@
  
  [dev-dependencies.pczt]
 -version = "0.10"
-+version = "=0.1.0-rc9"
++version = "=0.2.0-rc.1"
  features = [
      "orchard",
      "tx-extractor",
@@ -120,7 +111,7 @@
  
  [dev-dependencies.zcash_protocol]
 -version = "0.11"
-+version = "=4.0.0"
++version = "=7.0.0-rc.1"
  features = [
      "local-consensus",
      "test-dependencies",
@@ -131,6 +122,7 @@
  [lints.rust.unexpected_cfgs]
  level = "warn"
  priority = 0
+diff --color -ruN zcash_pool_migration/src/build/sign.rs /Users/imaginarium/code/zipher-app/.claude/worktrees/nu8-common-7/rust/vendor/zcash_pool_migration/src/build/sign.rs
 --- a/src/build/sign.rs
 +++ b/src/build/sign.rs
 @@ -17,21 +17,22 @@
@@ -159,6 +151,7 @@
              Ok(()) => {}
              // Past the last Orchard spend.
              Err(SignerError::InvalidIndex) => break,
+diff --color -ruN zcash_pool_migration/src/build.rs /Users/imaginarium/code/zipher-app/.claude/worktrees/nu8-common-7/rust/vendor/zcash_pool_migration/src/build.rs
 --- a/src/build.rs
 +++ b/src/build.rs
 @@ -127,7 +127,7 @@
@@ -179,6 +172,7 @@
          .map_err(|e| BuildError::Build(format!("io finalize: {e:?}")))?;
  
      let Some(derivation) = account_derivation else {
+diff --color -ruN zcash_pool_migration/src/engine.rs /Users/imaginarium/code/zipher-app/.claude/worktrees/nu8-common-7/rust/vendor/zcash_pool_migration/src/engine.rs
 --- a/src/engine.rs
 +++ b/src/engine.rs
 @@ -2821,7 +2821,7 @@
@@ -190,6 +184,7 @@
              ProveError::Serialize(e) => write!(f, "serializing the proven PCZT failed: {e:?}"),
              ProveError::Prover(e) => write!(f, "proving the transfer failed: {e}"),
          }
+diff --color -ruN zcash_pool_migration/src/pczt_txid.rs /Users/imaginarium/code/zipher-app/.claude/worktrees/nu8-common-7/rust/vendor/zcash_pool_migration/src/pczt_txid.rs
 --- a/src/pczt_txid.rs
 +++ b/src/pczt_txid.rs
 @@ -64,8 +64,7 @@
@@ -202,6 +197,7 @@
      )
  }
  
+diff --color -ruN zcash_pool_migration/src/wallet.rs /Users/imaginarium/code/zipher-app/.claude/worktrees/nu8-common-7/rust/vendor/zcash_pool_migration/src/wallet.rs
 --- a/src/wallet.rs
 +++ b/src/wallet.rs
 @@ -599,8 +599,9 @@

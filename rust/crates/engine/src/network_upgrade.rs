@@ -505,6 +505,43 @@ mod tests {
         assert!(validate_raw_transaction(&params, &[], a).is_err());
     }
 
+    /// NU8 (Common 7): mainnet 3,685,000 and testnet 4,726,000, branch 0x42e13092.
+    /// A send built before activation must expire by the last NU7 block, be held
+    /// once that leaves no usable window, and be refused when it reaches an NU8 tip.
+    #[test]
+    fn nu8_schedule_caps_holds_and_refuses_old_branch_sends() {
+        for (params, nu8) in [
+            (Network::MainNetwork, 3_685_000u32),
+            (Network::TestNetwork, 4_726_000u32),
+        ] {
+            assert_eq!(
+                params.activation_height(NetworkUpgrade::Nu8),
+                Some(BlockHeight::from_u32(nu8))
+            );
+            assert_eq!(branch_at(&params, nu8 - 1), BranchId::Nu7);
+            assert_eq!(branch_at(&params, nu8), BranchId::Nu8);
+            assert_eq!(u32::from(BranchId::Nu8), 0x42e1_3092);
+            assert_eq!(next_activation(&params, nu8 - 100), Some(nu8));
+            assert_eq!(u32::from(cap_expiry(&params, nu8 - 100, nu8 + 40)), nu8 - 1);
+            assert_eq!(u32::from(ensure_send_target(&params, nu8 - 10).unwrap()), nu8 - 1);
+            assert!(ensure_send_target(&params, nu8 - 2)
+                .unwrap_err()
+                .to_string()
+                .contains("NETWORK_UPGRADE_HOLD"));
+            assert!(ensure_send_target(&params, nu8).is_ok());
+            assert!(ensure_same_branch(&params, nu8 - 1, nu8).is_err());
+            assert!(
+                validate_signed_metadata(&params, TxVersion::V6, BranchId::Nu7, nu8 - 1, nu8 - 1)
+                    .is_err(),
+                "an NU7-signed send cannot be broadcast to an NU8 tip"
+            );
+            assert!(
+                validate_signed_metadata(&params, TxVersion::V6, BranchId::Nu8, nu8 + 40, nu8 - 1)
+                    .is_ok()
+            );
+        }
+    }
+
     #[test]
     fn wrong_or_unknown_submission_network_is_refused() {
         assert!(ensure_endpoint_network(&Network::MainNetwork, "main").is_ok());
