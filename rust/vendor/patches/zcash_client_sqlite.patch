@@ -1,3 +1,4 @@
+diff --color -ruN zcash_client_sqlite/Cargo.toml /Users/imaginarium/code/zipher-app/.claude/worktrees/nu8-common-7/rust/vendor/zcash_client_sqlite/Cargo.toml
 --- a/Cargo.toml
 +++ b/Cargo.toml
 @@ -145,7 +145,7 @@
@@ -23,9 +24,8 @@
  
  [dependencies.jubjub]
 -version = "0.10"
--
-+version = "=4.0.0"
-+
++version = "=7.0.0-rc.1"
+ 
 +
 +package = "zakura-jubjub"
  [dependencies.maybe-rayon]
@@ -36,13 +36,10 @@
  
  [dependencies.orchard]
 -version = "0.15.0"
--optional = true
--default-features = false
--
-+version = "=4.0.0"
-+optional = true
-+default-features = false
-+
++version = "=7.0.0-rc.1"
+ optional = true
+ default-features = false
+ 
 +
 +package = "zakura-orchard"
 +features = ["wallet", "backend-halo2"]
@@ -52,11 +49,9 @@
  
  [dependencies.pczt]
 -version = "0.9.3"
--default-features = false
--
-+version = "=0.1.0-rc9"
-+default-features = false
-+
++version = "=0.2.0-rc.1"
+ default-features = false
+ 
 +package = "zakura-pczt"
  [dependencies.prost]
  version = "0.14"
@@ -66,12 +61,10 @@
  
  [dependencies.sapling]
 -version = "0.7"
--default-features = false
++version = "=7.0.0-rc.1"
+ default-features = false
 -package = "sapling-crypto"
--
-+version = "=4.0.0"
-+default-features = false
-+
+ 
 +
 +package = "zakura-sapling-crypto"
 +features = ["wallet"]
@@ -92,12 +85,10 @@
  
  [dependencies.transparent]
 -version = "0.10.0"
--default-features = false
++version = "=7.0.0-rc.1"
+ default-features = false
 -package = "zcash_transparent"
--
-+version = "=4.0.0"
-+default-features = false
-+
+ 
 +package = "zakura-transparent"
  [dependencies.uuid]
  version = "1.1"
@@ -105,27 +96,23 @@
  
  [dependencies.zcash_address]
 -version = "0.13.0"
--default-features = false
--
-+version = "=4.0.0"
-+default-features = false
-+
++version = "=7.0.0-rc.1"
+ default-features = false
+ 
 +package = "zakura-address"
  [dependencies.zcash_client_backend]
  version = "0.24.0"
  features = [
-@@ -311,23 +320,29 @@
+@@ -311,24 +320,31 @@
  default-features = false
  
  [dependencies.zcash_keys]
 -version = "0.16.1"
 -features = ["sapling"]
--default-features = false
--
-+version = "=4.0.0"
++version = "=7.0.0-rc.1"
 +features = ["zip32-addresses", "wallet", "backend-halo2", "sapling"]
-+default-features = false
-+
+ default-features = false
+ 
 +
 +package = "zakura-keys"
  [dependencies.zcash_pool_migration]
@@ -134,65 +121,59 @@
  
  [dependencies.zcash_primitives]
 -version = "0.30.1"
--default-features = false
--
-+version = "=4.0.0"
-+default-features = false
-+
++version = "=7.0.0-rc.1"
+ default-features = false
+ 
 +
 +package = "zakura-primitives"
 +features = ["wallet", "backend-halo2"]
  [dependencies.zcash_protocol]
 -version = "0.10.5"
--default-features = false
--
-+version = "=4.0.0"
-+default-features = false
-+
++version = "=7.0.0-rc.1"
+ default-features = false
+ 
 +package = "zakura-protocol"
  [dependencies.zcash_script]
 -version = "0.4.3"
-+version = "0.6"
++version = "=0.0.4-rc.1"
  default-features = false
++package = "zakura-zcash-script"
  
  [dependencies.zewif]
-@@ -345,8 +360,10 @@
+ version = "1.0.0-rc.3"
+@@ -345,8 +361,10 @@
  version = "1.5"
  
  [dev-dependencies.bls12_381]
 -version = "0.8"
--
-+version = "=4.0.0"
-+
++version = "=7.0.0-rc.1"
+ 
 +
 +package = "zakura-bls12-381"
  [dev-dependencies.incrementalmerkletree]
  version = "0.8.2"
  features = ["test-dependencies"]
-@@ -356,21 +373,26 @@
+@@ -356,21 +374,26 @@
  version = "0.3"
  
  [dev-dependencies.orchard]
 -version = "0.15.0"
 -features = ["test-dependencies"]
--default-features = false
--
-+version = "=4.0.0"
++version = "=7.0.0-rc.1"
 +features = ["wallet", "backend-halo2", "test-dependencies"]
-+default-features = false
-+
+ default-features = false
+ 
 +
 +package = "zakura-orchard"
  [dev-dependencies.pasta_curves]
 -version = "0.5"
--
-+version = "=4.0.0"
-+
++version = "=7.0.0-rc.1"
+ 
 +
 +package = "zakura-pasta-curves"
  [dev-dependencies.pczt]
 -version = "0.9.3"
-+version = "=0.1.0-rc9"
++version = "=0.2.0-rc.1"
  features = [
      "orchard",
      "tx-extractor",
@@ -203,7 +184,7 @@
  [dev-dependencies.proptest]
  version = ">=1,<1.7"
  
-@@ -382,7 +404,7 @@
+@@ -382,7 +405,7 @@
  default-features = false
  
  [dev-dependencies.secp256k1]
@@ -212,12 +193,12 @@
  features = [
      "alloc",
      "rand",
-@@ -400,10 +422,11 @@
+@@ -400,10 +423,11 @@
  version = "3.5.0"
  
  [dev-dependencies.zcash_address]
 -version = "0.13.0"
-+version = "=4.0.0"
++version = "=7.0.0-rc.1"
  features = ["test-dependencies"]
  default-features = false
  
@@ -225,37 +206,32 @@
  [dev-dependencies.zcash_client_backend]
  version = "0.24.0"
  features = [
-@@ -414,38 +437,47 @@
+@@ -414,38 +438,47 @@
  default-features = false
  
  [dev-dependencies.zcash_keys]
 -version = "0.16.1"
-+version = "=4.0.0"
+-features = ["test-dependencies"]
++version = "=7.0.0-rc.1"
 +features = ["zip32-addresses", "wallet", "backend-halo2", "test-dependencies"]
-+default-features = false
-+
+ default-features = false
+ 
 +
 +package = "zakura-keys"
-+[dev-dependencies.zcash_note_encryption]
-+version = "=4.0.0"
-+
+ [dev-dependencies.zcash_note_encryption]
+-version = "0.4.1"
++version = "=7.0.0-rc.1"
+ 
 +package = "zakura-note-encryption"
-+[dev-dependencies.zcash_pool_migration]
+ [dev-dependencies.zcash_pool_migration]
+-version = "0.1.0"
 +version = "0.2.0"
  features = ["test-dependencies"]
--default-features = false
--
--[dev-dependencies.zcash_note_encryption]
--version = "0.4.1"
--
--[dev-dependencies.zcash_pool_migration]
--version = "0.1.0"
--features = ["test-dependencies"]
  
  [dev-dependencies.zcash_primitives]
 -version = "0.30.1"
 -features = [
-+version = "=4.0.0"
++version = "=7.0.0-rc.1"
 +features = ["wallet", "backend-halo2",
      "test-dependencies",
      "non-standard-fees",
@@ -266,7 +242,7 @@
 +package = "zakura-primitives"
  [dev-dependencies.zcash_proofs]
 -version = "0.30.0"
-+version = "=4.0.0"
++version = "=7.0.0-rc.1"
  features = ["bundled-prover"]
  default-features = false
  
@@ -274,27 +250,27 @@
 +package = "zakura-proofs"
  [dev-dependencies.zcash_protocol]
 -version = "0.10.5"
-+version = "=4.0.0"
++version = "=7.0.0-rc.1"
  features = ["local-consensus"]
  default-features = false
  
 +package = "zakura-protocol"
  [dev-dependencies.zip321]
 -version = "0.9.0"
--
-+version = "=4.0.0"
-+
++version = "=7.0.0-rc.1"
+ 
 +package = "zakura-zip321"
  [lints.rust.unexpected_cfgs]
  level = "warn"
  priority = 0
-@@ -454,3 +486,6 @@
+@@ -454,3 +487,6 @@
      'cfg(zcash_unstable, values("nu7"))',
      "cfg(live_network_tests)",
  ]
 +
 +[dependencies.zipher-rng-compat]
 +path = "../../crates/rng-compat"
+diff --color -ruN zcash_client_sqlite/src/lib.rs /Users/imaginarium/code/zipher-app/.claude/worktrees/nu8-common-7/rust/vendor/zcash_client_sqlite/src/lib.rs
 --- a/src/lib.rs
 +++ b/src/lib.rs
 @@ -642,10 +642,13 @@
@@ -388,6 +364,7 @@
              outpoint,
              target_height,
          )
+diff --color -ruN zcash_client_sqlite/src/pool_migration/error.rs /Users/imaginarium/code/zipher-app/.claude/worktrees/nu8-common-7/rust/vendor/zcash_client_sqlite/src/pool_migration/error.rs
 --- a/src/pool_migration/error.rs
 +++ b/src/pool_migration/error.rs
 @@ -69,7 +69,7 @@
@@ -399,7 +376,8 @@
              FinalizeError::Spends(e) => write!(f, "finalizing the PCZT's spends failed: {e:?}"),
              FinalizeError::Extract(e) => {
                  write!(f, "extracting the finalized transaction failed: {e:?}")
---- /dev/null
+diff --color -ruN zcash_client_sqlite/src/pool_migration/orchard_ironwood/upgrade.rs /Users/imaginarium/code/zipher-app/.claude/worktrees/nu8-common-7/rust/vendor/zcash_client_sqlite/src/pool_migration/orchard_ironwood/upgrade.rs
+--- a/src/pool_migration/orchard_ironwood/upgrade.rs
 +++ b/src/pool_migration/orchard_ironwood/upgrade.rs
 @@ -0,0 +1,215 @@
 +//! Authoritative retirement of a presigned migration's ended consensus branch.
@@ -617,20 +595,21 @@
 +        |row| Ok(UpgradeStop { activation_height: row.get(0)?, invalidated_transactions: row.get(1)? }),
 +    ).optional()?)
 +}
+diff --color -ruN zcash_client_sqlite/src/pool_migration/orchard_ironwood.rs /Users/imaginarium/code/zipher-app/.claude/worktrees/nu8-common-7/rust/vendor/zcash_client_sqlite/src/pool_migration/orchard_ironwood.rs
 --- a/src/pool_migration/orchard_ironwood.rs
 +++ b/src/pool_migration/orchard_ironwood.rs
-@@ -5,6 +5,11 @@
- //! store with this pool's table names, exposing a concrete [`PoolMigrations`] that implements
+@@ -6,6 +6,11 @@
  //! [`PoolMigrationRead`] / [`PoolMigrationWrite`], and the `init_migration_tables` DDL its schema
  //! migration runs. The generic store type never leaks into this API.
-+
+ 
 +/// Narrow wallet-backed recovery for transactions invalidated by a scheduled
 +/// consensus branch change. It never treats server absence as chain evidence.
 +#[cfg(feature = "orchard")]
 +pub mod upgrade;
- 
++
  use std::{
      borrow::{Borrow, BorrowMut},
+     collections::BTreeSet,
 @@ -589,7 +594,10 @@
              // Parameters are the SPECIFIED defaults, exactly as the enhance path reasons: the only
              // wallet-overridable value is the anchor bucket interval, and this evidence source
@@ -643,6 +622,7 @@
              let classification = classify_decrypted_tx(
                  &tx,
                  decrypted.orchard_outputs(),
+diff --color -ruN zcash_client_sqlite/src/wallet/commitment_tree.rs /Users/imaginarium/code/zipher-app/.claude/worktrees/nu8-common-7/rust/vendor/zcash_client_sqlite/src/wallet/commitment_tree.rs
 --- a/src/wallet/commitment_tree.rs
 +++ b/src/wallet/commitment_tree.rs
 @@ -1328,13 +1328,14 @@
@@ -679,6 +659,7 @@
              ShieldedPool::Ironwood,
              wallet_birthday,
              anchor_height,
+diff --color -ruN zcash_client_sqlite/src/wallet/common.rs /Users/imaginarium/code/zipher-app/.claude/worktrees/nu8-common-7/rust/vendor/zcash_client_sqlite/src/wallet/common.rs
 --- a/src/wallet/common.rs
 +++ b/src/wallet/common.rs
 @@ -12,10 +12,10 @@
@@ -896,7 +877,7 @@
          let (note_count, total_value) = run_selection(min_value)?;
  
          Ok(Some(PoolMeta::new(
-@@ -1165,13 +1198,69 @@
+@@ -1165,15 +1198,71 @@
  
  #[cfg(test)]
  mod tests {
@@ -915,7 +896,7 @@
 +    };
  
      use crate::testing::{BlockCache, db::TestDbFactory};
-+
+ 
 +    use super::default_tx_expiry_delta_sql;
 +
 +    /// The highest height at which the SQL expression is compared against the default delta.
@@ -940,7 +921,7 @@
 +        }
 +    }
 +
-+    #[test]
+     #[test]
 +    fn default_tx_expiry_delta_sql_matches_default_tx_expiry_delta() {
 +        let conn = Connection::open_in_memory().unwrap();
 +        for params in [
@@ -965,9 +946,11 @@
 +            }
 +        }
 +    }
- 
-     #[test]
++
++    #[test]
      fn select_unspent_note_meta() {
+         let cache = BlockCache::new();
+         let mut st = TestBuilder::new()
 @@ -1192,6 +1281,7 @@
  
          let unspent_note_meta = super::select_unspent_note_meta(
@@ -976,6 +959,114 @@
              ShieldedPool::Sapling,
              birthday_height,
              h,
+diff --color -ruN zcash_client_sqlite/src/wallet/encoding.rs /Users/imaginarium/code/zipher-app/.claude/worktrees/nu8-common-7/rust/vendor/zcash_client_sqlite/src/wallet/encoding.rs
+--- a/src/wallet/encoding.rs
++++ b/src/wallet/encoding.rs
+@@ -298,7 +298,7 @@
+                 PublicKeyHash(_) => ReceiverFlags::P2PKH,
+                 ScriptHash(_) => ReceiverFlags::P2SH,
+             },
+-            Address::Unified(ua) => ReceiverFlags::from(ua),
++            Address::Unified(ua) => ReceiverFlags::from(ua.as_ref()),
+             Address::Tex(_) => ReceiverFlags::P2PKH,
+         }
+     }
+@@ -325,7 +325,9 @@
+                 Receiver::Sapling(_) => result |= ReceiverFlags::SAPLING,
+                 Receiver::P2pkh(_) => result |= ReceiverFlags::P2PKH,
+                 Receiver::P2sh(_) => result |= ReceiverFlags::P2SH,
+-                Receiver::Unknown { .. } => {}
++                // Zipher never derives or pays post-quantum transparent receivers; this
++                // store has no flag for them, so they are recorded like unknown items.
++                Receiver::PqTransparent(_) | Receiver::Unknown { .. } => {}
+             }
+         }
+ 
+diff --color -ruN zcash_client_sqlite/src/wallet/init/migrations/add_utxo_account.rs /Users/imaginarium/code/zipher-app/.claude/worktrees/nu8-common-7/rust/vendor/zcash_client_sqlite/src/wallet/init/migrations/add_utxo_account.rs
+--- a/src/wallet/init/migrations/add_utxo_account.rs
++++ b/src/wallet/init/migrations/add_utxo_account.rs
+@@ -216,7 +216,7 @@
+ 
+     if let Some(uvk_str) = ufvk_str {
+         let ufvk = UnifiedFullViewingKey::decode(params, &uvk_str)
+-            .map_err(SqliteClientError::CorruptedData)?;
++            .map_err(|e| SqliteClientError::CorruptedData(e.to_string()))?;
+ 
+         // Derive the default transparent address (if it wasn't already part of a derived UA).
+         ufvk.transparent()
+diff --color -ruN zcash_client_sqlite/src/wallet/init/migrations/addresses_table.rs /Users/imaginarium/code/zipher-app/.claude/worktrees/nu8-common-7/rust/vendor/zcash_client_sqlite/src/wallet/init/migrations/addresses_table.rs
+--- a/src/wallet/init/migrations/addresses_table.rs
++++ b/src/wallet/init/migrations/addresses_table.rs
+@@ -73,7 +73,7 @@
+ 
+             let ufvk_str: String = row.get(1)?;
+             let ufvk = UnifiedFullViewingKey::decode(&self.params, &ufvk_str)
+-                .map_err(WalletMigrationError::CorruptedData)?;
++                .map_err(|e| WalletMigrationError::CorruptedData(e.to_string()))?;
+ 
+             // Verify that the address column contains the expected value.
+             let address: String = row.get(2)?;
+@@ -83,7 +83,7 @@
+                 ))
+             })?;
+             let decoded_address = if let Address::Unified(ua) = decoded {
+-                ua
++                *ua
+             } else {
+                 return Err(WalletMigrationError::CorruptedData(
+                     "Address in accounts table was not a Unified Address.".to_string(),
+@@ -96,7 +96,7 @@
+                 return Err(WalletMigrationError::CorruptedData(format!(
+                     "Decoded UA {} does not match the UFVK's default address {} at {:?}.",
+                     address,
+-                    Address::Unified(expected_address).encode(&self.params),
++                    Address::Unified(Box::new(expected_address)).encode(&self.params),
+                     idx,
+                 )));
+             }
+@@ -155,7 +155,7 @@
+                  VALUES (:account, :ufvk)",
+                 named_params![
+                     ":account": u32::from(account),
+-                    ":ufvk": ufvk.encode(&self.params),
++                    ":ufvk": ufvk.encode(&self.params).map_err(|e| WalletMigrationError::CorruptedData(format!("Unable to encode viewing key: {e}")))?,
+                 ],
+             )?;
+ 
+diff --color -ruN zcash_client_sqlite/src/wallet/init/migrations/ephemeral_addresses.rs /Users/imaginarium/code/zipher-app/.claude/worktrees/nu8-common-7/rust/vendor/zcash_client_sqlite/src/wallet/init/migrations/ephemeral_addresses.rs
+--- a/src/wallet/init/migrations/ephemeral_addresses.rs
++++ b/src/wallet/init/migrations/ephemeral_addresses.rs
+@@ -59,7 +59,7 @@
+         let ufvk_str: Option<String> = row.get(1)?;
+         if let Some(ufvk_str) = ufvk_str
+             && let Some(tfvk) = UnifiedFullViewingKey::decode(params, &ufvk_str)
+-                .map_err(SqliteClientError::CorruptedData)?
++                .map_err(|e| SqliteClientError::CorruptedData(e.to_string()))?
+                 .transparent()
+         {
+             let ephemeral_ivk = tfvk.derive_ephemeral_ivk().map_err(|_| {
+diff --color -ruN zcash_client_sqlite/src/wallet/init/migrations/full_account_ids.rs /Users/imaginarium/code/zipher-app/.claude/worktrees/nu8-common-7/rust/vendor/zcash_client_sqlite/src/wallet/init/migrations/full_account_ids.rs
+--- a/src/wallet/init/migrations/full_account_ids.rs
++++ b/src/wallet/init/migrations/full_account_ids.rs
+@@ -159,7 +159,7 @@
+                         }
+                     })?;
+                     let expected_ufvk = usk.to_unified_full_viewing_key();
+-                    if ufvk != expected_ufvk.encode(&self.params) {
++                    if ufvk != expected_ufvk.encode(&self.params).map_err(|e| WalletMigrationError::CorruptedData(format!("Unable to encode viewing key: {e}")))? {
+                         return Err(if seed_is_relevant {
+                             WalletMigrationError::CorruptedData(
+                                 "UFVK does not match expected value.".to_string(),
+@@ -174,7 +174,7 @@
+ 
+                     let uivk = ufvk_parsed
+                         .to_unified_incoming_viewing_key()
+-                        .encode(&self.params);
++                        .encode(&self.params).map_err(|e| WalletMigrationError::CorruptedData(format!("Unable to encode viewing key: {e}")))?;
+ 
+                     #[cfg(feature = "orchard")]
+                     let orchard_item = ufvk_parsed.orchard().map(|k| k.to_bytes());
+diff --color -ruN zcash_client_sqlite/src/wallet/init/migrations/orchard_ironwood_migration_unsatisfiability.rs /Users/imaginarium/code/zipher-app/.claude/worktrees/nu8-common-7/rust/vendor/zcash_client_sqlite/src/wallet/init/migrations/orchard_ironwood_migration_unsatisfiability.rs
 --- a/src/wallet/init/migrations/orchard_ironwood_migration_unsatisfiability.rs
 +++ b/src/wallet/init/migrations/orchard_ironwood_migration_unsatisfiability.rs
 @@ -151,7 +151,7 @@
@@ -987,6 +1078,7 @@
          ))
      })?;
      Ok(pczt
+diff --color -ruN zcash_client_sqlite/src/wallet/init/migrations/transparent_gap_limit_handling.rs /Users/imaginarium/code/zipher-app/.claude/worktrees/nu8-common-7/rust/vendor/zcash_client_sqlite/src/wallet/init/migrations/transparent_gap_limit_handling.rs
 --- a/src/wallet/init/migrations/transparent_gap_limit_handling.rs
 +++ b/src/wallet/init/migrations/transparent_gap_limit_handling.rs
 @@ -36,7 +36,7 @@
@@ -998,6 +1090,7 @@
      zip32::DiversifierIndex,
  };
  
+diff --color -ruN zcash_client_sqlite/src/wallet/init/migrations/tx_retrieval_queue.rs /Users/imaginarium/code/zipher-app/.claude/worktrees/nu8-common-7/rust/vendor/zcash_client_sqlite/src/wallet/init/migrations/tx_retrieval_queue.rs
 --- a/src/wallet/init/migrations/tx_retrieval_queue.rs
 +++ b/src/wallet/init/migrations/tx_retrieval_queue.rs
 @@ -5,7 +5,7 @@
@@ -1009,6 +1102,7 @@
  use zcash_protocol::consensus;
  
  use crate::wallet::init::WalletMigrationError;
+diff --color -ruN zcash_client_sqlite/src/wallet/init/migrations/tx_retrieval_queue_expiry.rs /Users/imaginarium/code/zipher-app/.claude/worktrees/nu8-common-7/rust/vendor/zcash_client_sqlite/src/wallet/init/migrations/tx_retrieval_queue_expiry.rs
 --- a/src/wallet/init/migrations/tx_retrieval_queue_expiry.rs
 +++ b/src/wallet/init/migrations/tx_retrieval_queue_expiry.rs
 @@ -4,7 +4,7 @@
@@ -1020,8 +1114,72 @@
  
  use crate::wallet::{chain_tip_height, init::WalletMigrationError};
  
+diff --color -ruN zcash_client_sqlite/src/wallet/init/migrations/ufvk_support.rs /Users/imaginarium/code/zipher-app/.claude/worktrees/nu8-common-7/rust/vendor/zcash_client_sqlite/src/wallet/init/migrations/ufvk_support.rs
+--- a/src/wallet/init/migrations/ufvk_support.rs
++++ b/src/wallet/init/migrations/ufvk_support.rs
+@@ -121,12 +121,12 @@
+                         let dfvk = ufvk.sapling().ok_or_else(||
+                             WalletMigrationError::CorruptedData("Derivation should have produced a UFVK containing a Sapling component.".to_owned()))?;
+                         let (idx, expected_address) = dfvk.default_address();
+-                        if decoded_address != expected_address {
++                        if *decoded_address != expected_address {
+                             return Err(if seed_is_relevant {
+                                 WalletMigrationError::CorruptedData(format!(
+                                     "Decoded Sapling address {} does not match the ufvk's Sapling address {} at {:?}.",
+                                     address,
+-                                    Address::Sapling(expected_address).encode(&self.params),
++                                    Address::Sapling(Box::new(expected_address)).encode(&self.params),
+                                     idx
+                                 ))
+                             } else {
+@@ -140,12 +140,12 @@
+                     }
+                     Address::Unified(decoded_address) => {
+                         let (expected_address, idx) = ufvk.default_address(ua_request)?;
+-                        if decoded_address != expected_address {
++                        if *decoded_address != expected_address {
+                             return Err(if seed_is_relevant {
+                                 WalletMigrationError::CorruptedData(format!(
+                                     "Decoded unified address {} does not match the ufvk's default address {} at {:?}.",
+                                     address,
+-                                    Address::Unified(expected_address).encode(&self.params),
++                                    Address::Unified(Box::new(expected_address)).encode(&self.params),
+                                     idx
+                                 ))
+                             } else {
+@@ -158,7 +158,7 @@
+                 // We made it past one derived account, so the seed must be relevant.
+                 seed_is_relevant = true;
+ 
+-                let ufvk_str: String = ufvk.encode(&self.params);
++                let ufvk_str: String = ufvk.encode(&self.params).map_err(|e| WalletMigrationError::CorruptedData(format!("Unable to encode viewing key: {e}")))?;
+                 let address_str: String = ufvk.default_address(ua_request)?.0.encode(&self.params);
+ 
+                 // This migration, and the wallet behaviour before it, stored the default
+diff --color -ruN zcash_client_sqlite/src/wallet/init/migrations.rs /Users/imaginarium/code/zipher-app/.claude/worktrees/nu8-common-7/rust/vendor/zcash_client_sqlite/src/wallet/init/migrations.rs
+--- a/src/wallet/init/migrations.rs
++++ b/src/wallet/init/migrations.rs
+@@ -681,7 +681,7 @@
+         let mut rows = fvks_stmt.query([])?;
+         while let Some(row) = rows.next()? {
+             let ufvk_str = row.get::<_, String>(0)?;
+-            let (network, _) = Ufvk::decode(&ufvk_str).map_err(|e| {
++            let (network, _, _) = Ufvk::decode(&ufvk_str).map_err(|e| {
+                 WalletMigrationError::CorruptedData(format!("Unable to parse UFVK: {e}"))
+             })?;
+ 
+diff --color -ruN zcash_client_sqlite/src/wallet/orchard.rs /Users/imaginarium/code/zipher-app/.claude/worktrees/nu8-common-7/rust/vendor/zcash_client_sqlite/src/wallet/orchard.rs
 --- a/src/wallet/orchard.rs
 +++ b/src/wallet/orchard.rs
+@@ -108,7 +108,7 @@
+         .zip(scope_code)
+         .map(|(ufvk_str, scope_code)| {
+             let ufvk = UnifiedFullViewingKey::decode(params, &ufvk_str)
+-                .map_err(SqliteClientError::CorruptedData)?;
++                .map_err(|e| SqliteClientError::CorruptedData(e.to_string()))?;
+ 
+             let spending_key_scope = zip32::Scope::try_from(KeyScope::decode(scope_code)?)
+                 .map_err(|_| {
 @@ -437,13 +437,15 @@
      }
  }
@@ -1039,8 +1197,18 @@
          ShieldedPool::Orchard,
          wallet_birthday,
          anchor_height,
+diff --color -ruN zcash_client_sqlite/src/wallet/sapling.rs /Users/imaginarium/code/zipher-app/.claude/worktrees/nu8-common-7/rust/vendor/zcash_client_sqlite/src/wallet/sapling.rs
 --- a/src/wallet/sapling.rs
 +++ b/src/wallet/sapling.rs
+@@ -95,7 +95,7 @@
+         .zip(scope_code)
+         .map(|(ufvk_str, scope_code)| {
+             let ufvk = UnifiedFullViewingKey::decode(params, &ufvk_str)
+-                .map_err(SqliteClientError::CorruptedData)?;
++                .map_err(|e| SqliteClientError::CorruptedData(e.to_string()))?;
+ 
+             let spending_key_scope = zip32::Scope::try_from(KeyScope::decode(scope_code)?)
+                 .map_err(|_| {
 @@ -209,13 +209,15 @@
      )
  }
@@ -1058,6 +1226,7 @@
          ShieldedPool::Sapling,
          wallet_birthday,
          anchor_height,
+diff --color -ruN zcash_client_sqlite/src/wallet/transparent.rs /Users/imaginarium/code/zipher-app/.claude/worktrees/nu8-common-7/rust/vendor/zcash_client_sqlite/src/wallet/transparent.rs
 --- a/src/wallet/transparent.rs
 +++ b/src/wallet/transparent.rs
 @@ -42,7 +42,7 @@
@@ -1069,6 +1238,15 @@
  use zcash_primitives::transaction::fees::{
      FeeRule,
      transparent::{InputSize, InputView},
+@@ -378,7 +378,7 @@
+     params: &P,
+     uivk_str: &str,
+ ) -> Result<Option<(TransparentAddress, NonHardenedChildIndex)>, SqliteClientError> {
+-    let (network, uivk) = Uivk::decode(uivk_str)
++    let (network, _, uivk) = Uivk::decode(uivk_str)
+         .map_err(|e| SqliteClientError::CorruptedData(format!("Unable to parse UIVK: {e}")))?;
+ 
+     if params.network_type() != network {
 @@ -1184,7 +1184,7 @@
  /// # Usage requirements
  /// - The parent must provide `:target_height` as a named argument.
@@ -1204,6 +1382,7 @@
                      Ok::<TransactionDataRequest, SqliteClientError>(
                          TransactionDataRequest::transactions_involving_address(
                              address,
+diff --color -ruN zcash_client_sqlite/src/wallet.rs /Users/imaginarium/code/zipher-app/.claude/worktrees/nu8-common-7/rust/vendor/zcash_client_sqlite/src/wallet.rs
 --- a/src/wallet.rs
 +++ b/src/wallet.rs
 @@ -127,7 +127,7 @@
@@ -1215,7 +1394,77 @@
  };
  use zcash_protocol::{
      PoolType, ShieldedPool, TxId,
-@@ -2746,8 +2746,9 @@
+@@ -517,7 +517,11 @@
+     #[cfg(not(feature = "zcashd-compat"))]
+     let zcashd_legacy_address_index: i64 = LEGACY_ADDRESS_INDEX_NULL;
+ 
+-    let ufvk_encoded = viewing_key.ufvk().map(|ufvk| ufvk.encode(params));
++    let ufvk_encoded = viewing_key
++        .ufvk()
++        .map(|ufvk| ufvk.encode(params))
++        .transpose()
++        .map_err(|e| SqliteClientError::CorruptedData(format!("Unable to encode viewing key: {e}")))?;
+     let account_id = conn
+         .query_row(
+             r#"
+@@ -556,7 +560,7 @@
+                 ":zcashd_legacy_address_index": zcashd_legacy_address_index,
+                 ":key_source": key_source,
+                 ":ufvk": ufvk_encoded,
+-                ":uivk": uivk.encode(params),
++                ":uivk": uivk.encode(params).map_err(|e| SqliteClientError::CorruptedData(format!("Unable to encode viewing key: {e}")))?,
+                 ":orchard_ivk_item_cache": ivk_cache.orchard,
+                 ":sapling_ivk_item_cache": ivk_cache.sapling,
+                 ":p2pkh_ivk_item_cache": ivk_cache.p2pkh,
+@@ -1577,7 +1581,7 @@
+                 SqliteClientError::CorruptedData("Not a valid Zcash recipient address".to_owned())
+             })
+             .and_then(|addr| match addr {
+-                Address::Unified(ua) => Ok(ua),
++                Address::Unified(ua) => Ok(*ua),
+                 _ => Err(SqliteClientError::CorruptedData(format!(
+                     "Addresses table contains {addr_str} which is not a unified address",
+                 ))),
+@@ -1639,7 +1643,7 @@
+             .flatten()
+             .map(|addr_str| UnifiedAddress::decode(params, &addr_str))
+             .transpose()
+-            .map_err(SqliteClientError::CorruptedData)?;
++            .map_err(|e| SqliteClientError::CorruptedData(e.to_string()))?;
+ 
+         match previously_exposed_as {
+             Some(addr) if &addr != address => {
+@@ -1771,7 +1775,7 @@
+         let ufvk_str: Option<String> = row.get(1)?;
+         if let Some(ufvk_str) = ufvk_str {
+             let ufvk = UnifiedFullViewingKey::decode(params, &ufvk_str)
+-                .map_err(SqliteClientError::CorruptedData);
++                .map_err(|e| SqliteClientError::CorruptedData(e.to_string()));
+             Ok(Some((AccountUuid(row.get(0)?), ufvk)))
+         } else {
+             Ok(None)
+@@ -1964,9 +1968,9 @@
+     }
+ 
+     let account_id = existing_account.internal_id();
+-    let ufvk_encoded = ufvk.encode(params);
++    let ufvk_encoded = ufvk.encode(params).map_err(|e| SqliteClientError::CorruptedData(format!("Unable to encode viewing key: {e}")))?;
+     let uivk = ufvk.to_unified_incoming_viewing_key();
+-    let uivk_encoded = uivk.encode(params);
++    let uivk_encoded = uivk.encode(params).map_err(|e| SqliteClientError::CorruptedData(format!("Unable to encode viewing key: {e}")))?;
+     let ivk_cache = IvkItemCache::from_uivk(&uivk);
+ 
+     conn.execute(
+@@ -2020,7 +2024,7 @@
+     }
+ 
+     let account_id = existing_account.internal_id();
+-    let uivk_encoded = uivk.encode(params);
++    let uivk_encoded = uivk.encode(params).map_err(|e| SqliteClientError::CorruptedData(format!("Unable to encode viewing key: {e}")))?;
+ 
+     let ivk_cache = IvkItemCache::from_uivk(uivk);
+ 
+@@ -2746,8 +2750,9 @@
          })
          .collect::<Result<HashMap<AccountUuid, AccountBalance>, _>>()?;
  
@@ -1226,7 +1475,7 @@
          target_height: TargetHeight,
          anchor_height: Option<BlockHeight>,
          confirmations_policy: ConfirmationsPolicy,
-@@ -2822,8 +2823,8 @@
+@@ -2822,8 +2827,8 @@
               WHERE ({}) -- the transaction is unexpired
               AND rn.id NOT IN ({}) -- and the received note is unspent
               GROUP BY rn.id",
@@ -1237,7 +1486,7 @@
          ))?;
  
          let mut rows = stmt_select_notes.query(named_params![
-@@ -2948,6 +2949,7 @@
+@@ -2948,6 +2953,7 @@
          let orchard_trace = tracing::info_span!("orchard_balances").entered();
          with_pool_balances(
              tx,
@@ -1245,7 +1494,7 @@
              target_height,
              anchor_height,
              confirmations_policy,
-@@ -2977,6 +2979,7 @@
+@@ -2977,6 +2983,7 @@
          let ironwood_trace = tracing::info_span!("ironwood_balances").entered();
          with_pool_balances(
              tx,
@@ -1253,7 +1502,7 @@
              target_height,
              anchor_height,
              confirmations_policy,
-@@ -3004,6 +3007,7 @@
+@@ -3004,6 +3011,7 @@
      let sapling_trace = tracing::info_span!("sapling_balances").entered();
      with_pool_balances(
          tx,
@@ -1261,7 +1510,7 @@
          target_height,
          anchor_height,
          confirmations_policy,
-@@ -3030,6 +3034,7 @@
+@@ -3030,6 +3038,7 @@
      #[cfg(feature = "transparent-inputs")]
      transparent::add_transparent_account_balances(
          tx,
@@ -1269,7 +1518,7 @@
          target_height,
          confirmations_policy,
          &mut account_balances,
-@@ -3914,7 +3919,7 @@
+@@ -3914,7 +3923,7 @@
  
  pub(crate) fn set_transaction_status<P: consensus::Parameters>(
      conn: &rusqlite::Transaction,
@@ -1278,7 +1527,7 @@
      #[cfg(feature = "transparent-inputs")] gap_limits: &GapLimits,
      txid: TxId,
      status: TransactionStatus,
-@@ -3939,7 +3944,8 @@
+@@ -3939,7 +3948,8 @@
              // confirmed to be terminal.
              delete_retrieval_queue_entry(conn, txid, TxQueryType::Enhancement)?;
              conn.execute(
@@ -1288,7 +1537,7 @@
                   WHERE txid = :txid
                   AND query_type = :status_type
                   AND NOT EXISTS (
-@@ -3956,14 +3962,16 @@
+@@ -3956,14 +3966,16 @@
                          OR (
                              t.expiry_height IS NULL
                              AND t.confirmed_unmined_at_height
@@ -1307,7 +1556,7 @@
                  ],
              )?;
          }
-@@ -4000,7 +4008,7 @@
+@@ -4000,7 +4012,7 @@
              )?;
  
              #[cfg(feature = "transparent-inputs")]
@@ -1316,7 +1565,7 @@
  
              delete_retrieval_queue_entry(conn, txid, TxQueryType::Enhancement)?;
          }
-@@ -5429,10 +5437,11 @@
+@@ -5429,10 +5441,11 @@
  
  /// Returns the vector of [`TransactionDataRequest`]s that represents the information needed by the
  /// wallet backend in order to be able to present a complete view of wallet history and memo data.
@@ -1330,7 +1579,7 @@
          "SELECT q.txid, q.query_type
           FROM tx_retrieval_queue q
           LEFT JOIN transactions t ON t.txid = q.txid
-@@ -5450,18 +5459,19 @@
+@@ -5450,18 +5463,19 @@
                  OR (
                      t.expiry_height IS NULL
                      AND t.confirmed_unmined_at_height

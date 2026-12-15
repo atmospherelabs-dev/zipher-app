@@ -1,11 +1,12 @@
-# Stable wallet store on released Zakura Common 4
+# Stable wallet store on released Zakura Common 7.0.0-rc.1
 
 Zipher keeps the stable upstream backend **0.24.0** and SQLite **0.22.0**,
 including their typed Ironwood migration store. Their limited local adaptations
-now use the exact published **Zakura Common 4.0.0** crypto/protocol family and the
-published **zakura-pczt 0.1.0-rc9**. The latter replaces Zipher's local PCZT fork.
+now use the exact published **Zakura Common 7.0.0-rc.1** crypto/protocol family and
+the published **zakura-pczt 0.2.0-rc.1**. This is the Common release used by
+zipherd v0.2.0 and the Zakura 1.10.0 node; final 7.0.0 is not used yet.
 The pool-migration engine is the published stable **0.2.0** source, adapted to
-this retained wallet store and the Common 4 APIs. This is a coordinated local
+this retained wallet store and the Common 7 APIs. This is a coordinated local
 compatibility cohort, not an officially published combined wallet SDK.
 
 `sources.json` records verified source-archive SHA-256 checksums, the exact
@@ -27,6 +28,24 @@ Common 4 uses the earlier address/key API and tree types. We do not suppress or
 partially implement the newer address-expiry rules to force those crates onto
 Common 4. A later full wallet train upgrade remains a separate compatibility
 migration.
+
+## NU8 / Common 7 changes (2026-12-15)
+
+- Resolve Common 7.0.0-rc.1: NU8 activates at mainnet 3,685,000 and testnet
+  4,726,000 with branch 0x42E13092 and v6 transactions. The engine's branch-end
+  expiry cap, send/migration holds and dead-send retirement are driven by
+  `BranchId::for_height`, so they apply to NU8 without code changes.
+- Common 7 boxes `Address::Sapling`/`Address::Unified` and adds ZIP 316 revision 2
+  (address expiry metadata, `Revision` in container decoding). Wallet-created
+  addresses pass no expiry and still encode at revision 0, so stored and displayed
+  strings are unchanged. UFVK/UIVK `encode` now returns a `Result`; Zipher's keys
+  always have a revision-0 encoding, and a failure is reported, never stored.
+- Unified-address `PqTransparent` receivers get no receiver flag in this store.
+  Zipher derives no post-quantum receivers; the type is still provisional.
+- `zcash_script` is the Zakura package used by Common 7's transparent crate, so
+  one script crate is in the graph.
+- ZIP 317 revision 3 only changes PQ transparent input weighting; fees for
+  Zipher's transactions are unchanged.
 
 ## NU7 changes
 

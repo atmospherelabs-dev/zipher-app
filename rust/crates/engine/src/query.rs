@@ -451,8 +451,10 @@ pub async fn export_ufvk() -> Result<Option<String>> {
 
     match account {
         Some(acct) => {
-            let ufvk = acct.ufvk().map(|k| k.encode(&engine.params));
-            Ok(ufvk)
+            acct.ufvk()
+                .map(|k| k.encode(&engine.params))
+                .transpose()
+                .map_err(|e| anyhow::anyhow!("Encode UFVK: {e}"))
         }
         None => Ok(None),
     }
@@ -481,7 +483,9 @@ pub async fn export_uivk() -> Result<Option<String>> {
         Some(acct) => {
             let uivk = acct
                 .ufvk()
-                .map(|k| k.to_unified_incoming_viewing_key().encode(&engine.params));
+                .map(|k| k.to_unified_incoming_viewing_key().encode(&engine.params))
+                .transpose()
+                .map_err(|e| anyhow::anyhow!("Encode UIVK: {e}"))?;
             Ok(uivk)
         }
         None => Ok(None),

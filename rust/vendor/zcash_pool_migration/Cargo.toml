@@ -106,14 +106,14 @@ default-features = false
 version = "0.2"
 
 [dependencies.orchard]
-version = "=4.0.0"
+version = "=7.0.0-rc.1"
 optional = true
 default-features = false
 
 package = "zakura-orchard"
 features = ["wallet", "backend-halo2"]
 [dependencies.pczt]
-version = "=0.1.0-rc9"
+version = "=0.2.0-rc.1"
 features = [
     "io-finalizer",
     "orchard",
@@ -144,20 +144,20 @@ optional = true
 default-features = false
 
 [dependencies.zcash_keys]
-version = "=4.0.0"
+version = "=7.0.0-rc.1"
 features = ["zip32-addresses", "wallet", "backend-halo2", "orchard"]
 optional = true
 default-features = false
 
 package = "zakura-keys"
 [dependencies.zcash_primitives]
-version = "=4.0.0"
+version = "=7.0.0-rc.1"
 default-features = false
 
 package = "zakura-primitives"
 features = ["wallet", "backend-halo2"]
 [dependencies.zcash_protocol]
-version = "=4.0.0"
+version = "=7.0.0-rc.1"
 default-features = false
 
 package = "zakura-protocol"
@@ -171,7 +171,7 @@ version = "0.8.2"
 default-features = false
 
 [dev-dependencies.pczt]
-version = "=0.1.0-rc9"
+version = "=0.2.0-rc.1"
 features = [
     "orchard",
     "tx-extractor",
@@ -194,7 +194,7 @@ features = ["test-dependencies"]
 default-features = false
 
 [dev-dependencies.zcash_protocol]
-version = "=4.0.0"
+version = "=7.0.0-rc.1"
 features = [
     "local-consensus",
     "test-dependencies",

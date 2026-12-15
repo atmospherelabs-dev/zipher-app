@@ -1,3 +1,4 @@
+diff --color -ruN zcash_client_backend/Cargo.toml /Users/imaginarium/code/zipher-app/.claude/worktrees/nu8-common-7/rust/vendor/zcash_client_backend/Cargo.toml
 --- a/Cargo.toml
 +++ b/Cargo.toml
 @@ -188,14 +188,16 @@
@@ -12,9 +13,8 @@
  
  [dependencies.bls12_381]
 -version = "0.8"
--
-+version = "=4.0.0"
-+
++version = "=7.0.0-rc.1"
+ 
 +
 +package = "zakura-bls12-381"
  [dependencies.bs58]
@@ -34,11 +34,9 @@
  
  [dependencies.jubjub]
 -version = "0.10"
--optional = true
--
-+version = "=4.0.0"
-+optional = true
-+
++version = "=7.0.0-rc.1"
+ optional = true
+ 
 +
 +package = "zakura-jubjub"
  [dependencies.memuse]
@@ -49,32 +47,25 @@
  
  [dependencies.orchard]
 -version = "0.15.0"
--default-features = false
--
-+version = "=4.0.0"
-+default-features = false
-+
++version = "=7.0.0-rc.1"
+ default-features = false
+ 
 +
 +package = "zakura-orchard"
 +features = ["wallet", "backend-halo2"]
  [dependencies.pasta_curves]
 -version = "0.5"
--optional = true
--
-+version = "=4.0.0"
-+optional = true
-+
++version = "=7.0.0-rc.1"
+ optional = true
+ 
 +
 +package = "zakura-pasta-curves"
  [dependencies.pczt]
 -version = "0.9.3"
--optional = true
--default-features = false
--
-+version = "=0.1.0-rc9"
-+optional = true
-+default-features = false
-+
++version = "=0.2.0-rc.1"
+ optional = true
+ default-features = false
+ 
 +package = "zakura-pczt"
  [dependencies.percent-encoding]
  version = "2.1.0"
@@ -84,12 +75,10 @@
  
  [dependencies.sapling]
 -version = "0.7"
--default-features = false
++version = "=7.0.0-rc.1"
+ default-features = false
 -package = "sapling-crypto"
--
-+version = "=4.0.0"
-+default-features = false
-+
+ 
 +
 +package = "zakura-sapling-crypto"
 +features = ["wallet"]
@@ -99,17 +88,15 @@
  features = ["alloc"]
  optional = true
  default-features = false
-@@ -395,52 +407,61 @@
+@@ -395,61 +407,72 @@
  optional = true
  
  [dependencies.transparent]
 -version = "0.10.0"
--default-features = false
++version = "=7.0.0-rc.1"
+ default-features = false
 -package = "zcash_transparent"
--
-+version = "=4.0.0"
-+default-features = false
-+
+ 
 +package = "zakura-transparent"
  [dependencies.webpki-roots]
  version = "1"
@@ -117,11 +104,9 @@
  
  [dependencies.zcash_address]
 -version = "0.13.0"
--default-features = false
--
-+version = "=4.0.0"
-+default-features = false
-+
++version = "=7.0.0-rc.1"
+ default-features = false
+ 
 +package = "zakura-address"
  [dependencies.zcash_encoding]
  version = "0.4"
@@ -130,7 +115,7 @@
  [dependencies.zcash_keys]
 -version = "0.16.1"
 -features = [
-+version = "=4.0.0"
++version = "=7.0.0-rc.1"
 +features = ["zip32-addresses", "wallet", "backend-halo2",
      "std",
      "sapling",
@@ -141,14 +126,13 @@
 +package = "zakura-keys"
  [dependencies.zcash_note_encryption]
 -version = "0.4.1"
--
-+version = "=4.0.0"
-+
++version = "=7.0.0-rc.1"
+ 
 +package = "zakura-note-encryption"
  [dependencies.zcash_primitives]
 -version = "0.30.1"
 -features = [
-+version = "=4.0.0"
++version = "=7.0.0-rc.1"
 +features = ["wallet", "backend-halo2",
      "std",
      "circuits",
@@ -159,69 +143,62 @@
 +package = "zakura-primitives"
  [dependencies.zcash_proofs]
 -version = "0.30.0"
--optional = true
--default-features = false
--
-+version = "=4.0.0"
-+optional = true
-+default-features = false
-+
++version = "=7.0.0-rc.1"
+ optional = true
+ default-features = false
+ 
 +
 +package = "zakura-proofs"
  [dependencies.zcash_protocol]
 -version = "0.10.5"
--default-features = false
--
-+version = "=4.0.0"
-+default-features = false
-+
++version = "=7.0.0-rc.1"
+ default-features = false
+ 
 +package = "zakura-protocol"
  [dependencies.zcash_script]
 -version = "0.4.3"
-+version = "0.6"
++version = "=0.0.4-rc.1"
  default-features = false
++package = "zakura-zcash-script"
  
  [dependencies.zip32]
-@@ -448,8 +469,9 @@
+ version = "0.2"
  default-features = false
  
  [dependencies.zip321]
 -version = "0.9.0"
--
-+version = "=4.0.0"
-+
++version = "=7.0.0-rc.1"
+ 
 +package = "zakura-zip321"
  [dev-dependencies.ambassador]
  version = "0.4"
  
-@@ -465,8 +487,10 @@
+@@ -465,8 +488,10 @@
  default-features = false
  
  [dev-dependencies.jubjub]
 -version = "0.10"
--
-+version = "=4.0.0"
-+
++version = "=7.0.0-rc.1"
+ 
 +
 +package = "zakura-jubjub"
  [dev-dependencies.proptest]
  version = ">=1,<1.7"
  
-@@ -492,39 +516,47 @@
+@@ -492,39 +517,47 @@
  ]
  
  [dev-dependencies.transparent]
 -version = "0.10.0"
-+version = "=4.0.0"
++version = "=7.0.0-rc.1"
  features = ["test-dependencies"]
  default-features = false
 -package = "zcash_transparent"
--
-+
+ 
 +package = "zakura-transparent"
  [dev-dependencies.zcash_address]
 -version = "0.13.0"
-+version = "=4.0.0"
++version = "=7.0.0-rc.1"
  features = ["test-dependencies"]
  default-features = false
  
@@ -229,28 +206,24 @@
  [dev-dependencies.zcash_keys]
 -version = "0.16.1"
 -features = ["test-dependencies"]
--default-features = false
--
-+version = "=4.0.0"
++version = "=7.0.0-rc.1"
 +features = ["zip32-addresses", "wallet", "backend-halo2", "test-dependencies"]
-+default-features = false
-+
+ default-features = false
+ 
 +
 +package = "zakura-keys"
  [dev-dependencies.zcash_primitives]
 -version = "0.30.1"
 -features = ["test-dependencies"]
--default-features = false
--
-+version = "=4.0.0"
++version = "=7.0.0-rc.1"
 +features = ["wallet", "backend-halo2", "test-dependencies"]
-+default-features = false
-+
+ default-features = false
+ 
 +
 +package = "zakura-primitives"
  [dev-dependencies.zcash_proofs]
 -version = "0.30.0"
-+version = "=4.0.0"
++version = "=7.0.0-rc.1"
  features = ["bundled-prover"]
  default-features = false
  
@@ -258,7 +231,7 @@
 +package = "zakura-proofs"
  [dev-dependencies.zcash_protocol]
 -version = "0.10.5"
-+version = "=4.0.0"
++version = "=7.0.0-rc.1"
  features = [
      "local-consensus",
      "test-dependencies",
@@ -269,13 +242,14 @@
  [build-dependencies.tonic-prost-build]
  version = "0.14"
  default-features = false
-@@ -540,3 +572,6 @@
+@@ -540,3 +573,6 @@
      'cfg(zcash_unstable, values("nu7"))',
      "cfg(live_network_tests)",
  ]
 +
 +[dependencies.zipher-rng-compat]
 +path = "../../crates/rng-compat"
+diff --color -ruN zcash_client_backend/src/data_api/anchor_retention.rs /Users/imaginarium/code/zipher-app/.claude/worktrees/nu8-common-7/rust/vendor/zcash_client_backend/src/data_api/anchor_retention.rs
 --- a/src/data_api/anchor_retention.rs
 +++ b/src/data_api/anchor_retention.rs
 @@ -19,9 +19,12 @@
@@ -283,13 +257,12 @@
  use std::collections::BTreeSet;
  
 -use zcash_protocol::consensus::BlockHeight;
--
--/// The interval, in blocks, between the durable anchor checkpoints a wallet retains.
 +use zcash_protocol::{
 +    consensus::BlockHeight,
 +    zip318::{AnchorGrid, BlockSpacing},
 +};
-+
+ 
+-/// The interval, in blocks, between the durable anchor checkpoints a wallet retains.
 +/// The interval, in reference blocks, between the durable anchor checkpoints a wallet retains.
  ///
  /// This is a re-export of [`zcash_protocol::zip318::AnchorBucketInterval`], the single definition
@@ -409,7 +382,7 @@
              })
              .collect()
      }
-@@ -144,10 +161,16 @@
+@@ -144,11 +161,17 @@
      /// rather than as a policy that silently retains nothing.
      #[test]
      fn union_of_no_intervals_is_none() {
@@ -418,7 +391,7 @@
 -            AnchorRetention::union(BlockHeight::from_u32(0), [AnchorRetentionInterval::ZIP_318])
 -                .is_some()
 +            AnchorRetention::union(BlockHeight::from_u32(0), BlockSpacing::UNIFORM, []).is_none()
-+        );
+         );
 +        assert!(
 +            AnchorRetention::union(
 +                BlockHeight::from_u32(0),
@@ -426,9 +399,10 @@
 +                [AnchorRetentionInterval::ZIP_318]
 +            )
 +            .is_some()
-         );
++        );
      }
  
+     #[test]
 @@ -170,18 +193,18 @@
          ] {
              let h = BlockHeight::from_u32(height);
@@ -582,7 +556,7 @@
  ///
  /// The wallet is the authority on the grid, because it is the side that keeps the checkpoints
  /// alive. A crossing anchored to a boundary the wallet did not retain cannot be proved, so every
-@@ -328,20 +383,15 @@
+@@ -328,25 +383,24 @@
  /// [`WalletRead::pool_migration_params`]: super::WalletRead::pool_migration_params
  #[derive(Clone, Copy, Debug, PartialEq, Eq)]
  pub struct PoolMigrationParams {
@@ -595,12 +569,6 @@
 -    /// value takes its specified default.
 -    pub fn new(interval: AnchorRetentionInterval) -> Self {
 -        Self { interval }
--    }
--}
--
--impl From<AnchorRetentionInterval> for PoolMigrationParams {
--    fn from(interval: AnchorRetentionInterval) -> Self {
--        Self::new(interval)
 +    /// Constructs the parameters for a wallet on a chain with the given `spacing` that retains
 +    /// anchors on `interval`. Every other ZIP 318 value takes its specified default.
 +    pub fn new(spacing: BlockSpacing, interval: AnchorRetentionInterval) -> Self {
@@ -608,16 +576,36 @@
      }
  }
  
-@@ -349,4 +399,8 @@
+-impl From<AnchorRetentionInterval> for PoolMigrationParams {
+-    fn from(interval: AnchorRetentionInterval) -> Self {
+-        Self::new(interval)
+-    }
+-}
+-
+ impl zcash_protocol::zip318::PoolMigrationConstants for PoolMigrationParams {
      fn anchor_bucket_interval(&self) -> AnchorRetentionInterval {
          self.interval
-     }
--}
++    }
 +
 +    fn block_spacing(&self) -> BlockSpacing {
 +        self.spacing
-+    }
-+}
+     }
+ }
+diff --color -ruN zcash_client_backend/src/data_api/defaults.rs /Users/imaginarium/code/zipher-app/.claude/worktrees/nu8-common-7/rust/vendor/zcash_client_backend/src/data_api/defaults.rs
+--- a/src/data_api/defaults.rs
++++ b/src/data_api/defaults.rs
+@@ -68,7 +68,9 @@
+             synthesized_ua = UnifiedAddress::from_receivers(
+                 #[cfg(feature = "orchard")]
+                 None,
+-                Some(*pa),
++                Some(**pa),
++                None,
++                None,
+                 None,
+             );
+             synthesized_ua.as_ref()
+diff --color -ruN zcash_client_backend/src/data_api/ll/wallet.rs /Users/imaginarium/code/zipher-app/.claude/worktrees/nu8-common-7/rust/vendor/zcash_client_backend/src/data_api/ll/wallet.rs
 --- a/src/data_api/ll/wallet.rs
 +++ b/src/data_api/ll/wallet.rs
 @@ -953,7 +953,10 @@
@@ -632,6 +620,37 @@
          let classification = crate::data_api::zip318::classify_decrypted_tx(
              d_tx.tx(),
              d_tx.orchard_outputs(),
+diff --color -ruN zcash_client_backend/src/data_api/wallet/input_selection.rs /Users/imaginarium/code/zipher-app/.claude/worktrees/nu8-common-7/rust/vendor/zcash_client_backend/src/data_api/wallet/input_selection.rs
+--- a/src/data_api/wallet/input_selection.rs
++++ b/src/data_api/wallet/input_selection.rs
+@@ -1009,7 +1009,7 @@
+                     }
+ 
+                     return Err(InputSelectorError::Selection(
+-                        GreedyInputSelectorError::UnsupportedAddress(Box::new(addr)),
++                        GreedyInputSelectorError::UnsupportedAddress(addr),
+                     ));
+                 }
+             }
+@@ -1729,7 +1729,7 @@
+         && let Address::Unified(addr) = &recipient_address
+     {
+         return Err(InputSelectorError::Selection(
+-            GreedyInputSelectorError::UnsupportedAddress(Box::new(addr.clone())),
++            GreedyInputSelectorError::UnsupportedAddress(addr.clone()),
+         ));
+     }
+ 
+@@ -2406,7 +2406,7 @@
+         }
+         Address::Unified(ua) if ua.has_sapling() => Ok(PoolType::SAPLING),
+         Address::Unified(ua) => Err(InputSelectorError::Selection(
+-            GreedyInputSelectorError::UnsupportedAddress(Box::new(ua)),
++            GreedyInputSelectorError::UnsupportedAddress(ua),
+         )),
+         Address::Transparent(_) | Address::Tex(_) => Err(InputSelectorError::Proposal(
+             ProposalError::ShieldingRequiresShieldedRecipient,
+diff --color -ruN zcash_client_backend/src/data_api/wallet.rs /Users/imaginarium/code/zipher-app/.claude/worktrees/nu8-common-7/rust/vendor/zcash_client_backend/src/data_api/wallet.rs
 --- a/src/data_api/wallet.rs
 +++ b/src/data_api/wallet.rs
 @@ -35,11 +35,11 @@
@@ -722,6 +741,16 @@
                      min_target_height.into(),
                  )),
              }
+@@ -2316,7 +2315,7 @@
+                 }
+             },
+             Address::Sapling(to) => {
+-                add_sapling_output(&mut builder, &mut sapling_output_meta, to)?;
++                add_sapling_output(&mut builder, &mut sapling_output_meta, *to)?;
+             }
+             Address::Transparent(to) => {
+                 add_transparent_output(&mut builder, &mut transparent_output_meta, to)?;
+diff --color -ruN zcash_client_backend/src/data_api.rs /Users/imaginarium/code/zipher-app/.claude/worktrees/nu8-common-7/rust/vendor/zcash_client_backend/src/data_api.rs
 --- a/src/data_api.rs
 +++ b/src/data_api.rs
 @@ -2233,8 +2233,14 @@
@@ -741,6 +770,7 @@
      }
  
      /// Returns the block hash for the block at the given height, if the
+diff --color -ruN zcash_client_backend/src/fees/common.rs /Users/imaginarium/code/zipher-app/.claude/worktrees/nu8-common-7/rust/vendor/zcash_client_backend/src/fees/common.rs
 --- a/src/fees/common.rs
 +++ b/src/fees/common.rs
 @@ -456,7 +456,7 @@
@@ -763,6 +793,7 @@
                  if canonical {
                      BundlePadding::UNPADDED
                  } else {
+diff --color -ruN zcash_client_backend/src/proposal.rs /Users/imaginarium/code/zipher-app/.claude/worktrees/nu8-common-7/rust/vendor/zcash_client_backend/src/proposal.rs
 --- a/src/proposal.rs
 +++ b/src/proposal.rs
 @@ -7,21 +7,27 @@
@@ -813,6 +844,7 @@
              // ZIP 318 forbids a non-standard fee, which would partition the anonymity set as
              // surely as a non-standard shape. A `ChangeStrategy` may be built on any fee rule,
              // including a fixed non-standard one, so a structurally perfect crossing can still
+diff --color -ruN zcash_client_backend/src/proto/service.rs /Users/imaginarium/code/zipher-app/.claude/worktrees/nu8-common-7/rust/vendor/zcash_client_backend/src/proto/service.rs
 --- a/src/proto/service.rs
 +++ b/src/proto/service.rs
 @@ -92,6 +92,15 @@
@@ -831,10 +863,14 @@
  /// LightdInfo returns various information about this lightwalletd instance
  /// and the state of the blockchain.
  #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
-@@ -1039,6 +1048,33 @@
-                 );
-             self.inner.unary(req, path, codec).await
-         }
+@@ -1035,6 +1044,33 @@
+                     GrpcMethod::new(
+                         "cash.z.wallet.sdk.rpc.CompactTxStreamer",
+                         "GetLightdInfo",
++                    ),
++                );
++            self.inner.unary(req, path, codec).await
++        }
 +        /// Return the standard fee per logical action for the next block.
 +        pub async fn get_standard_fee(
 +            &mut self,
@@ -858,10 +894,18 @@
 +                    GrpcMethod::new(
 +                        "cash.z.wallet.sdk.rpc.CompactTxStreamer",
 +                        "GetStandardFee",
-+                    ),
-+                );
-+            self.inner.unary(req, path, codec).await
-+        }
-         /// Testing-only, requires lightwalletd --ping-very-insecure (do not enable in production)
-         pub async fn ping(
-             &mut self,
+                     ),
+                 );
+             self.inner.unary(req, path, codec).await
+diff --color -ruN zcash_client_backend/src/proto.rs /Users/imaginarium/code/zipher-app/.claude/worktrees/nu8-common-7/rust/vendor/zcash_client_backend/src/proto.rs
+--- a/src/proto.rs
++++ b/src/proto.rs
+@@ -367,7 +367,7 @@
+         if self.donation_address.is_empty() {
+             None
+         } else {
+-            let (network_type, address) = unified::Address::decode(&self.donation_address).ok()?;
++            let (network_type, _revision, address) = unified::Address::decode(&self.donation_address).ok()?;
+             (Some(network_type) == self.chain_name()).then_some(address)
+         }
+     }
