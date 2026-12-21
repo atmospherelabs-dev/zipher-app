@@ -1,0 +1,72 @@
+# Paths that need a maintainer's review: agent instruction files, content
+# that language models read, and security-critical code. See "Untrusted
+# content" in AGENTS.md. Keep this list in step with PATTERNS in
+# .github/workflows/sensitive-paths.yml.
+
+# Agent instruction files, wherever they appear.
+AGENTS.md                                  @Kenbak
+AGENTS.override.md                         @Kenbak
+CLAUDE.md                                  @Kenbak
+.cursor/                                   @Kenbak
+.cursorrules                               @Kenbak
+.claude/                                   @Kenbak
+.agents/                                   @Kenbak
+SKILL.md                                   @Kenbak
+/.github/copilot-instructions.md           @Kenbak
+
+# This policy's own enforcement.
+/.github/CODEOWNERS                        @Kenbak
+/.github/workflows/sensitive-paths.yml     @Kenbak
+
+# Keys, seeds, signing and spending.
+/rust/crates/engine/                       @Kenbak
+/rust/src/api/                             @Kenbak
+/rust/crates/hitl-protocol/                @Kenbak
+/rust/crates/relay/                        @Kenbak
+/rust/crates/rng-compat/                   @Kenbak
+/rust/crates/cli/                          @Kenbak
+/rust/vendor/                              @Kenbak
+/ows-core                                  @Kenbak
+/.gitmodules                               @Kenbak
+/lib/services/secure_key_store.dart        @Kenbak
+/lib/services/wallet_service.dart          @Kenbak
+/lib/services/wallet_registry.dart         @Kenbak
+/lib/services/wallet_receive_address.dart  @Kenbak
+/lib/services/frost_service.dart           @Kenbak
+/lib/services/cipherpay_client.dart        @Kenbak
+/lib/services/near_intents.dart            @Kenbak
+/lib/services/gift_engine.dart             @Kenbak
+/lib/services/gift_links.dart              @Kenbak
+/lib/accounts.dart                         @Kenbak
+/lib/pages/accounts/                       @Kenbak
+/lib/pages/cipherpay/                      @Kenbak
+/lib/pages/frost/                          @Kenbak
+/lib/pages/hitl/                           @Kenbak
+/lib/pages/gifts/                          @Kenbak
+/lib/pages/sensitive_qr.dart               @Kenbak
+/lib/pages/more/backup.dart                @Kenbak
+
+# MCP server, CLI package and agent skills.
+/rust/crates/mcp-server/                   @Kenbak
+/npm/                                      @Kenbak
+/mcp-config.example.json                   @Kenbak
+/docs/mcp-system-prompt.md                 @Kenbak
+/skills/                                   @Kenbak
+
+# Build, release and signing.
+/.github/workflows/                        @Kenbak
+/scripts/build-android.sh                  @Kenbak
+/scripts/build-ios.sh                      @Kenbak
+/android/app/build.gradle                  @Kenbak
+/android/app/src/main/AndroidManifest.xml  @Kenbak
+/ios/ExportOptions.plist                   @Kenbak
+/ios/Runner/Runner.entitlements            @Kenbak
+/ios/Runner/Info.plist                     @Kenbak
+/ios/Runner.xcodeproj/                     @Kenbak
+/build.env                                 @Kenbak
+/pubspec.yaml                              @Kenbak
+/rust/Cargo.toml                           @Kenbak
+/rust/cargokit.yaml                        @Kenbak
+/rust_builder/                             @Kenbak
+/Dockerfile.cli                            @Kenbak
+/deploy/                                   @Kenbak
