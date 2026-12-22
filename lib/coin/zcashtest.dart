@@ -16,7 +16,7 @@ class ZcashTestCoin extends CoinBase {
   List<LWInstance> lwd = [
     LWInstance("Zec.rocks Testnet", "https://testnet.zec.rocks:443"),
     LWInstance("Fastz.cash Testnet", "https://testnet.fastz.cash:443"),
-    LWInstance("ZecBlock Testnet", "https://lightwalletd.testnet.cipherscan.app:443"),
+    LWInstance("ZecBlock Testnet", "https://testnet.rpc.zecblock.com:443"),
   ];
   int defaultAddrMode = 0;
   int defaultUAType = 7; // TSO

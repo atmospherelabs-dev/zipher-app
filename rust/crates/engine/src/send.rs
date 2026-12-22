@@ -7,7 +7,7 @@ use tracing::{debug, error, info, warn};
 use zeroize::Zeroize;
 
 use super::fees::{self, FeeSnapshot};
-use super::sync::known_lightwalletd_servers;
+use super::sync::{current_server_name, known_lightwalletd_servers};
 use super::wallet::{connect_lwd, connect_lwd_tor};
 use super::{open_wallet_db, ENGINE};
 
@@ -861,7 +861,7 @@ async fn build_and_broadcast(
 
 
 /// Operator of a known server: the registrable domain (zec.rocks, fastz.cash,
-/// cipherscan.app), so regional hosts of one operator count once.
+/// zecblock.com), so regional hosts of one operator count once.
 fn server_operator(url: &str) -> String {
     let host = url
         .trim_start_matches("https://")
@@ -878,6 +878,7 @@ fn server_operator(url: &str) -> String {
 /// learns the sender's IP when Tor is off). A custom or self-hosted primary
 /// is contacted on its own.
 fn broadcast_targets(known: &[String], primary: &str) -> Vec<String> {
+    let primary = current_server_name(primary);
     if !known.iter().any(|s| s == primary) {
         return vec![primary.to_string()];
     }
@@ -904,11 +905,15 @@ mod broadcast_outcome_tests {
         assert_eq!(targets[0], "https://eu.zec.rocks:443");
         assert_eq!(
             targets.iter().map(|u| server_operator(u)).collect::<Vec<_>>(),
-            ["zec.rocks", "cipherscan.app", "fastz.cash"]
+            ["zec.rocks", "zecblock.com", "fastz.cash"]
         );
         let fastz = broadcast_targets(&known, "https://na.fastz.cash:443");
         assert_eq!(fastz.len(), 3);
         assert_eq!(fastz[0], "https://na.fastz.cash:443");
+        let old_name =
+            broadcast_targets(&known, "https://lightwalletd.mainnet.cipherscan.app:443");
+        assert_eq!(old_name.len(), 3);
+        assert_eq!(old_name[0], "https://rpc.zecblock.com:443");
         assert_eq!(
             broadcast_targets(&known, "https://my.node:9067"),
             ["https://my.node:9067"]

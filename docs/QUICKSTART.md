@@ -199,8 +199,8 @@ All commands output JSON by default (machine-parseable). Add `--human` for reada
 
 | Network | Lightwalletd |
 |---------|-------------|
-| Mainnet | `lightwalletd.mainnet.cipherscan.app:443` |
-| Testnet | `lightwalletd.testnet.cipherscan.app:443` |
+| Mainnet | `rpc.zecblock.com:443` |
+| Testnet | `testnet.rpc.zecblock.com:443` |
 
 Powered by [CipherScan](https://cipherscan.app) infrastructure.
 

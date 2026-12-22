@@ -155,7 +155,7 @@ impl Default for SyncRuntimeConfig {
 pub fn known_lightwalletd_servers(params: &Network) -> Vec<String> {
     match params {
         Network::MainNetwork => vec![
-            "https://lightwalletd.mainnet.cipherscan.app:443".to_string(),
+            "https://rpc.zecblock.com:443".to_string(),
             "https://zec.rocks:443".to_string(),
             "https://na.zec.rocks:443".to_string(),
             "https://sa.zec.rocks:443".to_string(),
@@ -173,11 +173,21 @@ pub fn known_lightwalletd_servers(params: &Network) -> Vec<String> {
     }
 }
 
+/// ZecBlock's server used to have another name, which still works. Treat a
+/// saved or typed old address as the current one, not as a custom server.
+pub fn current_server_name(url: &str) -> &str {
+    match url {
+        "https://lightwalletd.mainnet.cipherscan.app:443" => "https://rpc.zecblock.com:443",
+        other => other,
+    }
+}
+
 /// Build the default alternate-server list for a given primary. Returns an
 /// empty list if the primary is not one of our known servers (we don't
 /// silently steer custom-server users toward third-party nodes).
 fn default_alternate_servers(params: &Network, primary: &str) -> Vec<String> {
     let known = known_lightwalletd_servers(params);
+    let primary = current_server_name(primary);
     if !known.iter().any(|s| s == primary) {
         return Vec::new();
     }
