@@ -1834,7 +1834,7 @@ fn find_dest_token<'a>(
 // Configuration
 // ---------------------------------------------------------------------------
 
-const DEFAULT_MAINNET_SERVER: &str = "https://lightwalletd.mainnet.cipherscan.app:443";
+const DEFAULT_MAINNET_SERVER: &str = "https://rpc.zecblock.com:443";
 const DEFAULT_TESTNET_SERVER: &str = "https://testnet.zec.rocks:443";
 
 // ---------------------------------------------------------------------------

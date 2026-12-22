@@ -56,7 +56,7 @@ Zipher CLI and MCP read the seed from the encrypted OWS vault selected by
 | Variable | Required | Description |
 |----------|----------|-------------|
 | `ZIPHER_DATA_DIR` | No | Wallet data directory (default: `~/.zipher/mainnet`) |
-| `ZIPHER_SERVER` | No | Custom lightwalletd URL (default: `lightwalletd.mainnet.cipherscan.app:443`) |
+| `ZIPHER_SERVER` | No | Custom lightwalletd URL (default: `rpc.zecblock.com:443`) |
 | `ZIPHER_TESTNET` | No | Set to `1` for testnet |
 | `FIRECRAWL_API_KEY` | No | Firecrawl API key for web research agent |
 | `CIPHERPAY_API_KEY` | No | CipherPay key for payment verification (serve command) |
