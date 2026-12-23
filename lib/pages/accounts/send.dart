@@ -1,5 +1,6 @@
 import '../../coin/coins.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_form_builder/flutter_form_builder.dart';
 import 'package:gap/gap.dart';
 import 'package:go_router/go_router.dart';
@@ -11,6 +12,7 @@ import '../../router.dart' show InvoicePayArgs;
 import '../../pages/frost/frost_sign_coordinator.dart';
 import '../../services/cipherpay_client.dart';
 import '../../services/wallet_service.dart';
+import '../../services/zip321.dart';
 import '../../store2.dart';
 import '../../zipher_theme.dart';
 import '../scan.dart';
@@ -21,37 +23,28 @@ class SendContext {
   final int pools;
   final Amount amount;
   final MemoData? memo;
-  SendContext(this.address, this.pools, this.amount, this.memo);
 
-  static SendContext? fromPaymentURI(String puri) {
-    try {
-      String? scheme;
-      if (puri.startsWith('zcash:')) {
-        scheme = 'zcash:';
-      } else if (puri.startsWith('zcash-test:')) {
-        scheme = 'zcash-test:';
-      }
-      if (scheme != null) {
-        final parts = puri.substring(scheme.length).split('?');
-        final addr = parts.first;
-        int amount = 0;
-        String memo = '';
-        if (parts.length > 1) {
-          final params = Uri.splitQueryString(parts[1]);
-          if (params.containsKey('amount')) {
-            amount = stringToAmount(params['amount']!);
-          }
-          if (params.containsKey('memo')) {
-            memo = params['memo']!;
-          }
-        }
-        return SendContext(
-            addr, 7, Amount(amount, false), MemoData(false, '', memo));
-      }
-    } catch (_) {
-      return null;
+  /// Filled from a payment link another app handed to Zipher. Any app can
+  /// register or rewrite `zcash:` links, so the user is told to check it.
+  final bool fromExternalLink;
+  SendContext(this.address, this.pools, this.amount, this.memo,
+      {this.fromExternalLink = false});
+
+  /// Builds a send from a ZIP 321 request with exactly one payment.
+  ///
+  /// Throws [Zip321Exception] if the request is invalid or asks for more
+  /// than one payment, so nothing is dropped without the user knowing.
+  static SendContext fromZip321(String puri, {bool fromExternalLink = false}) {
+    final payments = parseZip321(puri);
+    if (payments.length != 1) {
+      throw const Zip321Exception(
+          'This payment request has several recipients. Zipher can only '
+          'send to one recipient at a time.');
     }
-    return null;
+    final p = payments.single;
+    return SendContext(p.address, 7, Amount(p.amountZat, false),
+        MemoData(false, '', p.memo),
+        fromExternalLink: fromExternalLink);
   }
 
   @override
@@ -288,8 +281,12 @@ class _QuickSendState extends State<QuickSendPage> with WithLoadingAnimation {
                 fontWeight: FontWeight.w500,
                 color: ZipherColors.text40)),
         const Gap(8),
+        if (widget.sendContext?.fromExternalLink == true) ...[
+          _buildExternalLinkNotice(),
+          const Gap(8),
+        ],
         Container(
-          height: 52,
+          constraints: const BoxConstraints(minHeight: 52),
           decoration: BoxDecoration(
             color: ZipherColors.cardBg,
             borderRadius: BorderRadius.circular(ZipherRadius.card),
@@ -298,7 +295,19 @@ class _QuickSendState extends State<QuickSendPage> with WithLoadingAnimation {
             children: [
               Expanded(
                 child: TextField(
+                  key: const Key('quickSendAddress'),
                   controller: _addressController,
+                  // Show the whole address: a lookalike with the same first
+                  // and last characters must not pass as the expected one.
+                  minLines: 1,
+                  maxLines: null,
+                  keyboardType: TextInputType.text,
+                  textInputAction: TextInputAction.done,
+                  inputFormatters: [
+                    FilteringTextInputFormatter.singleLineFormatter,
+                  ],
+                  autocorrect: false,
+                  enableSuggestions: false,
                   style: TextStyle(fontSize: 14, color: ZipherColors.text90),
                   decoration: InputDecoration(
                     hintText: 'Zcash address',
@@ -336,10 +345,13 @@ class _QuickSendState extends State<QuickSendPage> with WithLoadingAnimation {
                     );
                     return;
                   }
-                  final parsed = SendContext.fromPaymentURI(text);
-                  if (parsed != null) {
-                    _didUpdateSendContext(parsed);
-                    setState(() {});
+                  if (isZcashPaymentUri(text)) {
+                    try {
+                      _didUpdateSendContext(SendContext.fromZip321(text));
+                      setState(() {});
+                    } on Zip321Exception catch (e) {
+                      _showError(e.message);
+                    }
                   } else {
                     _addressController.text = text;
                     setState(() => _address = text.trim());
@@ -356,6 +368,32 @@ class _QuickSendState extends State<QuickSendPage> with WithLoadingAnimation {
           ),
         ),
       ],
+    );
+  }
+
+  Widget _buildExternalLinkNotice() {
+    return Container(
+      key: const Key('externalLinkNotice'),
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: ZipherColors.warm.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(ZipherRadius.md),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(Icons.link_rounded, size: 16, color: ZipherColors.warm),
+          const Gap(8),
+          Expanded(
+            child: Text(
+              'Filled in from a payment link opened in another app. Check the '
+              'whole address with the recipient before you send.',
+              style: TextStyle(fontSize: 12, color: ZipherColors.text90),
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -533,14 +571,17 @@ class _QuickSendState extends State<QuickSendPage> with WithLoadingAnimation {
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (_) => _ConfirmSendSheet(
-        address: addr,
-        enteredAmount: _amountZat,
-        spendable: _spendable,
-        isMax: _deductFee,
-        isTransparent: isTransparent,
-        memo: memo,
-        onConfirmed: _executeConfirmedSend,
+      // Scrolls, so a long full address cannot push the buttons off screen.
+      builder: (_) => SingleChildScrollView(
+        child: _ConfirmSendSheet(
+          address: addr,
+          enteredAmount: _amountZat,
+          spendable: _spendable,
+          isMax: _deductFee,
+          isTransparent: isTransparent,
+          memo: memo,
+          onConfirmed: _executeConfirmedSend,
+        ),
       ),
     );
   }
@@ -799,7 +840,7 @@ class _ConfirmSendSheetState extends State<_ConfirmSendSheet> {
               onPressed: () => Navigator.of(context).pop(),
             ),
           ] else ...[
-            _row('To', _shortAddress(widget.address)),
+            _addressRow(widget.address),
             _divider(),
             _row('Amount', '${amountToString2(_sendAmount)} ZEC'),
             _divider(),
@@ -935,8 +976,29 @@ class _ConfirmSendSheetState extends State<_ConfirmSendSheet> {
         color: ZipherColors.border.withValues(alpha: 0.3),
       );
 
-  String _shortAddress(String addr) {
-    if (addr.length <= 20) return addr;
-    return '${addr.substring(0, 10)}...${addr.substring(addr.length - 10)}';
+  /// The full recipient address, never shortened, so the user can compare
+  /// every character before confirming.
+  Widget _addressRow(String addr) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('To', style: TextStyle(fontSize: 13, color: ZipherColors.text40)),
+          const Gap(6),
+          SelectableText(
+            addr,
+            key: const Key('confirmFullAddress'),
+            style: TextStyle(
+              fontSize: 13,
+              height: 1.4,
+              fontWeight: FontWeight.w500,
+              fontFamily: 'monospace',
+              color: ZipherColors.text90,
+            ),
+          ),
+        ],
+      ),
+    );
   }
 }
