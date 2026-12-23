@@ -20,14 +20,14 @@ serde_json = "1"
 tokio = { version = "1", features = ["full"] }
 
 # Shared stable wallet layer and Zakura Common cryptography
-zcash_protocol = { package = "zakura-protocol", version = "=7.0.0-rc.1" }
-zcash_address = { package = "zakura-address", version = "=7.0.0-rc.1" }
+zcash_protocol = { package = "zakura-protocol", version = "=7.0.0" }
+zcash_address = { package = "zakura-address", version = "=7.0.0" }
 zcash_client_backend = { workspace = true, features = ["lightwalletd-tonic", "transparent-inputs", "tor"] }
 bip0039 = { version = "0.14", features = ["rand"] }
 
 zcash_pool_migration = { workspace = true }
 secrecy = "0.8"
-orchard = { package = "zakura-orchard", version = "=7.0.0-rc.1" }
+orchard = { package = "zakura-orchard", version = "=7.0.0" }
 
 tracing-subscriber = { version = "0.3", features = ["fmt"] }
 
@@ -63,19 +63,19 @@ libsqlite3-sys = { path = "vendor/libsqlite3-sys" }
 frost-core = { path = "vendor/frost-core" }
 
 [workspace.dependencies]
-zcash_protocol = { package = "zakura-protocol", version = "=7.0.0-rc.1" }
-zcash_address = { package = "zakura-address", version = "=7.0.0-rc.1" }
+zcash_protocol = { package = "zakura-protocol", version = "=7.0.0" }
+zcash_address = { package = "zakura-address", version = "=7.0.0" }
 zcash_client_backend = "0.24.0"
 zcash_client_sqlite = "0.22.0"
 zcash_pool_migration = "0.2.0"
 pczt = { package = "zakura-pczt", version = "=0.2.0-rc.1" }
-zcash_transparent = { package = "zakura-transparent", version = "=7.0.0-rc.1" }
-zip321 = { package = "zakura-zip321", version = "=7.0.0-rc.1" }
-orchard = { package = "zakura-orchard", version = "=7.0.0-rc.1" }
-zcash_keys = { package = "zakura-keys", version = "=7.0.0-rc.1" }
-zcash_primitives = { package = "zakura-primitives", version = "=7.0.0-rc.1" }
-zcash_proofs = { package = "zakura-proofs", version = "=7.0.0-rc.1" }
-pasta_curves = { package = "zakura-pasta-curves", version = "=7.0.0-rc.1" }
-reddsa = { package = "zakura-reddsa", version = "=7.0.0-rc.1" }
-sapling-crypto = { package = "zakura-sapling-crypto", version = "=7.0.0-rc.1" }
+zcash_transparent = { package = "zakura-transparent", version = "=7.0.0" }
+zip321 = { package = "zakura-zip321", version = "=7.0.0" }
+orchard = { package = "zakura-orchard", version = "=7.0.0" }
+zcash_keys = { package = "zakura-keys", version = "=7.0.0" }
+zcash_primitives = { package = "zakura-primitives", version = "=7.0.0" }
+zcash_proofs = { package = "zakura-proofs", version = "=7.0.0" }
+pasta_curves = { package = "zakura-pasta-curves", version = "=7.0.0" }
+reddsa = { package = "zakura-reddsa", version = "=7.0.0" }
+sapling-crypto = { package = "zakura-sapling-crypto", version = "=7.0.0" }
 ff = "0.14"

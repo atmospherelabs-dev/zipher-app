@@ -13,7 +13,7 @@ diff --color -ruN zcash_client_backend/Cargo.toml /Users/imaginarium/code/zipher
  
  [dependencies.bls12_381]
 -version = "0.8"
-+version = "=7.0.0-rc.1"
++version = "=7.0.0"
  
 +
 +package = "zakura-bls12-381"
@@ -34,7 +34,7 @@ diff --color -ruN zcash_client_backend/Cargo.toml /Users/imaginarium/code/zipher
  
  [dependencies.jubjub]
 -version = "0.10"
-+version = "=7.0.0-rc.1"
++version = "=7.0.0"
  optional = true
  
 +
@@ -47,7 +47,7 @@ diff --color -ruN zcash_client_backend/Cargo.toml /Users/imaginarium/code/zipher
  
  [dependencies.orchard]
 -version = "0.15.0"
-+version = "=7.0.0-rc.1"
++version = "=7.0.0"
  default-features = false
  
 +
@@ -55,7 +55,7 @@ diff --color -ruN zcash_client_backend/Cargo.toml /Users/imaginarium/code/zipher
 +features = ["wallet", "backend-halo2"]
  [dependencies.pasta_curves]
 -version = "0.5"
-+version = "=7.0.0-rc.1"
++version = "=7.0.0"
  optional = true
  
 +
@@ -75,7 +75,7 @@ diff --color -ruN zcash_client_backend/Cargo.toml /Users/imaginarium/code/zipher
  
  [dependencies.sapling]
 -version = "0.7"
-+version = "=7.0.0-rc.1"
++version = "=7.0.0"
  default-features = false
 -package = "sapling-crypto"
  
@@ -93,7 +93,7 @@ diff --color -ruN zcash_client_backend/Cargo.toml /Users/imaginarium/code/zipher
  
  [dependencies.transparent]
 -version = "0.10.0"
-+version = "=7.0.0-rc.1"
++version = "=7.0.0"
  default-features = false
 -package = "zcash_transparent"
  
@@ -104,7 +104,7 @@ diff --color -ruN zcash_client_backend/Cargo.toml /Users/imaginarium/code/zipher
  
  [dependencies.zcash_address]
 -version = "0.13.0"
-+version = "=7.0.0-rc.1"
++version = "=7.0.0"
  default-features = false
  
 +package = "zakura-address"
@@ -115,7 +115,7 @@ diff --color -ruN zcash_client_backend/Cargo.toml /Users/imaginarium/code/zipher
  [dependencies.zcash_keys]
 -version = "0.16.1"
 -features = [
-+version = "=7.0.0-rc.1"
++version = "=7.0.0"
 +features = ["zip32-addresses", "wallet", "backend-halo2",
      "std",
      "sapling",
@@ -126,13 +126,13 @@ diff --color -ruN zcash_client_backend/Cargo.toml /Users/imaginarium/code/zipher
 +package = "zakura-keys"
  [dependencies.zcash_note_encryption]
 -version = "0.4.1"
-+version = "=7.0.0-rc.1"
++version = "=7.0.0"
  
 +package = "zakura-note-encryption"
  [dependencies.zcash_primitives]
 -version = "0.30.1"
 -features = [
-+version = "=7.0.0-rc.1"
++version = "=7.0.0"
 +features = ["wallet", "backend-halo2",
      "std",
      "circuits",
@@ -143,7 +143,7 @@ diff --color -ruN zcash_client_backend/Cargo.toml /Users/imaginarium/code/zipher
 +package = "zakura-primitives"
  [dependencies.zcash_proofs]
 -version = "0.30.0"
-+version = "=7.0.0-rc.1"
++version = "=7.0.0"
  optional = true
  default-features = false
  
@@ -151,13 +151,13 @@ diff --color -ruN zcash_client_backend/Cargo.toml /Users/imaginarium/code/zipher
 +package = "zakura-proofs"
  [dependencies.zcash_protocol]
 -version = "0.10.5"
-+version = "=7.0.0-rc.1"
++version = "=7.0.0"
  default-features = false
  
 +package = "zakura-protocol"
  [dependencies.zcash_script]
 -version = "0.4.3"
-+version = "=0.0.4-rc.1"
++version = "=0.0.4"
  default-features = false
 +package = "zakura-zcash-script"
  
@@ -167,7 +167,7 @@ diff --color -ruN zcash_client_backend/Cargo.toml /Users/imaginarium/code/zipher
  
  [dependencies.zip321]
 -version = "0.9.0"
-+version = "=7.0.0-rc.1"
++version = "=7.0.0"
  
 +package = "zakura-zip321"
  [dev-dependencies.ambassador]
@@ -178,7 +178,7 @@ diff --color -ruN zcash_client_backend/Cargo.toml /Users/imaginarium/code/zipher
  
  [dev-dependencies.jubjub]
 -version = "0.10"
-+version = "=7.0.0-rc.1"
++version = "=7.0.0"
  
 +
 +package = "zakura-jubjub"
@@ -190,7 +190,7 @@ diff --color -ruN zcash_client_backend/Cargo.toml /Users/imaginarium/code/zipher
  
  [dev-dependencies.transparent]
 -version = "0.10.0"
-+version = "=7.0.0-rc.1"
++version = "=7.0.0"
  features = ["test-dependencies"]
  default-features = false
 -package = "zcash_transparent"
@@ -198,7 +198,7 @@ diff --color -ruN zcash_client_backend/Cargo.toml /Users/imaginarium/code/zipher
 +package = "zakura-transparent"
  [dev-dependencies.zcash_address]
 -version = "0.13.0"
-+version = "=7.0.0-rc.1"
++version = "=7.0.0"
  features = ["test-dependencies"]
  default-features = false
  
@@ -206,7 +206,7 @@ diff --color -ruN zcash_client_backend/Cargo.toml /Users/imaginarium/code/zipher
  [dev-dependencies.zcash_keys]
 -version = "0.16.1"
 -features = ["test-dependencies"]
-+version = "=7.0.0-rc.1"
++version = "=7.0.0"
 +features = ["zip32-addresses", "wallet", "backend-halo2", "test-dependencies"]
  default-features = false
  
@@ -215,7 +215,7 @@ diff --color -ruN zcash_client_backend/Cargo.toml /Users/imaginarium/code/zipher
  [dev-dependencies.zcash_primitives]
 -version = "0.30.1"
 -features = ["test-dependencies"]
-+version = "=7.0.0-rc.1"
++version = "=7.0.0"
 +features = ["wallet", "backend-halo2", "test-dependencies"]
  default-features = false
  
@@ -223,7 +223,7 @@ diff --color -ruN zcash_client_backend/Cargo.toml /Users/imaginarium/code/zipher
 +package = "zakura-primitives"
  [dev-dependencies.zcash_proofs]
 -version = "0.30.0"
-+version = "=7.0.0-rc.1"
++version = "=7.0.0"
  features = ["bundled-prover"]
  default-features = false
  
@@ -231,7 +231,7 @@ diff --color -ruN zcash_client_backend/Cargo.toml /Users/imaginarium/code/zipher
 +package = "zakura-proofs"
  [dev-dependencies.zcash_protocol]
 -version = "0.10.5"
-+version = "=7.0.0-rc.1"
++version = "=7.0.0"
  features = [
      "local-consensus",
      "test-dependencies",

@@ -1,10 +1,10 @@
-# Stable wallet store on released Zakura Common 7.0.0-rc.1
+# Stable wallet store on released Zakura Common 7.0.0
 
 Zipher keeps the stable upstream backend **0.24.0** and SQLite **0.22.0**,
 including their typed Ironwood migration store. Their limited local adaptations
-now use the exact published **Zakura Common 7.0.0-rc.1** crypto/protocol family and
-the published **zakura-pczt 0.2.0-rc.1**. This is the Common release used by
-zipherd v0.2.0 and the Zakura 1.10.0 node; final 7.0.0 is not used yet.
+now use the exact published **Zakura Common 7.0.0** crypto/protocol family and
+the published **zakura-pczt 0.2.0-rc.1**, which accepts Common 7.0.0. The Rust
+source of Common 7.0.0 is identical to the 7.0.0-rc.1 packages used before.
 The pool-migration engine is the published stable **0.2.0** source, adapted to
 this retained wallet store and the Common 7 APIs. This is a coordinated local
 compatibility cohort, not an officially published combined wallet SDK.
@@ -31,7 +31,7 @@ migration.
 
 ## NU8 / Common 7 changes (2026-12-15)
 
-- Resolve Common 7.0.0-rc.1: NU8 activates at mainnet 3,685,000 and testnet
+- Resolve Common 7.0.0: NU8 activates at mainnet 3,685,000 and testnet
   4,726,000 with branch 0x42E13092 and v6 transactions. The engine's branch-end
   expiry cap, send/migration holds and dead-send retirement are driven by
   `BranchId::for_height`, so they apply to NU8 without code changes.
