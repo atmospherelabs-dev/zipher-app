@@ -192,7 +192,7 @@ Rust builds use the standalone `rust/` workspace. See [dependency security maint
 - Shielded pool used by default for all operations
 - Seeds in platform secure storage, keys derived in RAM, wiped on close
 
-Default servers powered by [CipherScan](https://cipherscan.app) infrastructure.
+Default servers powered by [ZecBlock](https://zecblock.com) infrastructure.
 
 ## Ecosystem
 
@@ -201,7 +201,7 @@ Default servers powered by [CipherScan](https://cipherscan.app) infrastructure.
 | **Zipher** | The Wallet — financial privacy, user-friendly | Beta |
 | **zipher-cli** | The Agent Wallet — headless, MCP + OWS | Alpha |
 | **zipher-mcp-server** | LLM orchestration — 22 tools for autonomous agents | Alpha |
-| [**CipherScan**](https://cipherscan.app) | The Explorer — mainnet and testnet | Live |
+| [**ZecBlock**](https://zecblock.com) | The Explorer — mainnet and testnet | Live |
 | [**CipherPay**](https://cipherpay.app) | The Infrastructure — invoices, x402 verify, sessions | Live |
 
 ## License
