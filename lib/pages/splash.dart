@@ -15,10 +15,12 @@ import 'package:path_provider/path_provider.dart';
 
 import '../../accounts.dart';
 import 'accounts/send.dart';
+import 'accounts/split.dart' show parseZip321Uri;
 import 'utils.dart';
 import '../appsettings.dart';
 import '../coin/coins.dart';
 import '../services/cipherpay_client.dart';
+import '../services/zip321.dart' show Zip321Exception;
 import '../services/frost_watch_service.dart';
 import '../services/hitl_watch_service.dart';
 import '../services/ironwood_watch_service.dart';
@@ -709,8 +711,23 @@ void handleUri(Uri uri) async {
       final authed = await authBarrier(context, dismissable: true);
       if (!authed) return;
     }
-    SendContext? sc = SendContext.fromPaymentURI(uri.toString());
-    GoRouter.of(context).go('/account/quick_send', extra: sc);
+    final raw = uri.toString();
+    // Any app can register or rewrite zcash: links. Show every recipient a
+    // multi-payment request names (the split page will not send it) and
+    // mark a single payment as link-filled; refuse invalid requests.
+    final payments = parseZip321Uri(raw);
+    if (payments != null && payments.length > 1) {
+      GoRouter.of(context).push('/account/split', extra: payments);
+      return;
+    }
+    try {
+      final sc = SendContext.fromZip321(raw, fromExternalLink: true);
+      GoRouter.of(context).go('/account/quick_send', extra: sc);
+    } on Zip321Exception catch (e) {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(content: Text('Payment link not opened: ${e.message}')),
+      );
+    }
   }
 }
 

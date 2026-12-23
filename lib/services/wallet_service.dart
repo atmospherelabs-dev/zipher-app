@@ -1412,28 +1412,6 @@ class WalletService {
   }
 
   // -----------------------------------------------------------------------
-  // Payment URI (ZIP-321)
-  // -----------------------------------------------------------------------
-
-  Future<List<rust_wallet.PaymentRecipient>> parsePaymentUri(String uri) async {
-    _checkBusy();
-    return rust_wallet.parsePaymentUri(uri: uri);
-  }
-
-  Future<String> buildPaymentUri(
-    String address,
-    int amount, {
-    String? memo,
-  }) async {
-    _checkBusy();
-    return rust_wallet.buildPaymentUri(
-      address: address,
-      amount: BigInt.from(amount),
-      memo: memo,
-    );
-  }
-
-  // -----------------------------------------------------------------------
   // Validation
   // -----------------------------------------------------------------------
 
