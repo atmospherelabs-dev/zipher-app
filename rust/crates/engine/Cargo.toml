@@ -37,7 +37,7 @@ zcash_primitives = { workspace = true, features = ["non-standard-fees"] }
 zip321 = { workspace = true }
 zcash_proofs = { workspace = true, features = ["local-prover"] }
 zcash_transparent = { workspace = true }
-zcash_script = { package = "zakura-zcash-script", version = "=0.0.4-rc.1", default-features = false }
+zcash_script = { package = "zakura-zcash-script", version = "=0.0.4", default-features = false }
 zip32 = "0.2"
 sapling-crypto = { workspace = true }
 orchard = { workspace = true }
@@ -51,7 +51,7 @@ rustls = { version = "0.23.46", features = ["ring"] }
 reqwest = { version = "0.13", features = ["json"] }
 time = { version = "0.3.54", features = ["parsing"] }
 reddsa = { workspace = true, features = ["serde"] }
-reddsa_frost = { package = "zakura-reddsa-frost", version = "=7.0.0-rc.1" }
+reddsa_frost = { package = "zakura-reddsa-frost", version = "=7.0.0" }
 frost-rerandomized = "3.0"
 frost-core = { version = "3.0", features = ["serde"] }
 xeddsa = "1.0.2"

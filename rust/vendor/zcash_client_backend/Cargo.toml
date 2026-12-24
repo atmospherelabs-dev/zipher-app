@@ -194,7 +194,7 @@ optional = true
 default-features = false
 
 [dependencies.bls12_381]
-version = "=7.0.0-rc.1"
+version = "=7.0.0"
 
 
 package = "zakura-bls12-381"
@@ -261,7 +261,7 @@ version = "0.8.2"
 default-features = false
 
 [dependencies.jubjub]
-version = "=7.0.0-rc.1"
+version = "=7.0.0"
 optional = true
 
 
@@ -275,14 +275,14 @@ version = "0.11"
 default-features = false
 
 [dependencies.orchard]
-version = "=7.0.0-rc.1"
+version = "=7.0.0"
 default-features = false
 
 
 package = "zakura-orchard"
 features = ["wallet", "backend-halo2"]
 [dependencies.pasta_curves]
-version = "=7.0.0-rc.1"
+version = "=7.0.0"
 optional = true
 
 
@@ -332,7 +332,7 @@ optional = true
 default-features = false
 
 [dependencies.sapling]
-version = "=7.0.0-rc.1"
+version = "=7.0.0"
 default-features = false
 
 
@@ -407,7 +407,7 @@ version = "0.1"
 optional = true
 
 [dependencies.transparent]
-version = "=7.0.0-rc.1"
+version = "=7.0.0"
 default-features = false
 
 package = "zakura-transparent"
@@ -416,7 +416,7 @@ version = "1"
 optional = true
 
 [dependencies.zcash_address]
-version = "=7.0.0-rc.1"
+version = "=7.0.0"
 default-features = false
 
 package = "zakura-address"
@@ -425,7 +425,7 @@ version = "0.4"
 default-features = false
 
 [dependencies.zcash_keys]
-version = "=7.0.0-rc.1"
+version = "=7.0.0"
 features = ["zip32-addresses", "wallet", "backend-halo2",
     "std",
     "sapling",
@@ -435,11 +435,11 @@ default-features = false
 
 package = "zakura-keys"
 [dependencies.zcash_note_encryption]
-version = "=7.0.0-rc.1"
+version = "=7.0.0"
 
 package = "zakura-note-encryption"
 [dependencies.zcash_primitives]
-version = "=7.0.0-rc.1"
+version = "=7.0.0"
 features = ["wallet", "backend-halo2",
     "std",
     "circuits",
@@ -449,19 +449,19 @@ default-features = false
 
 package = "zakura-primitives"
 [dependencies.zcash_proofs]
-version = "=7.0.0-rc.1"
+version = "=7.0.0"
 optional = true
 default-features = false
 
 
 package = "zakura-proofs"
 [dependencies.zcash_protocol]
-version = "=7.0.0-rc.1"
+version = "=7.0.0"
 default-features = false
 
 package = "zakura-protocol"
 [dependencies.zcash_script]
-version = "=0.0.4-rc.1"
+version = "=0.0.4"
 default-features = false
 package = "zakura-zcash-script"
 
@@ -470,7 +470,7 @@ version = "0.2"
 default-features = false
 
 [dependencies.zip321]
-version = "=7.0.0-rc.1"
+version = "=7.0.0"
 
 package = "zakura-zip321"
 [dev-dependencies.ambassador]
@@ -488,7 +488,7 @@ features = ["test-dependencies"]
 default-features = false
 
 [dev-dependencies.jubjub]
-version = "=7.0.0-rc.1"
+version = "=7.0.0"
 
 
 package = "zakura-jubjub"
@@ -517,40 +517,40 @@ features = [
 ]
 
 [dev-dependencies.transparent]
-version = "=7.0.0-rc.1"
+version = "=7.0.0"
 features = ["test-dependencies"]
 default-features = false
 
 package = "zakura-transparent"
 [dev-dependencies.zcash_address]
-version = "=7.0.0-rc.1"
+version = "=7.0.0"
 features = ["test-dependencies"]
 default-features = false
 
 package = "zakura-address"
 [dev-dependencies.zcash_keys]
-version = "=7.0.0-rc.1"
+version = "=7.0.0"
 features = ["zip32-addresses", "wallet", "backend-halo2", "test-dependencies"]
 default-features = false
 
 
 package = "zakura-keys"
 [dev-dependencies.zcash_primitives]
-version = "=7.0.0-rc.1"
+version = "=7.0.0"
 features = ["wallet", "backend-halo2", "test-dependencies"]
 default-features = false
 
 
 package = "zakura-primitives"
 [dev-dependencies.zcash_proofs]
-version = "=7.0.0-rc.1"
+version = "=7.0.0"
 features = ["bundled-prover"]
 default-features = false
 
 
 package = "zakura-proofs"
 [dev-dependencies.zcash_protocol]
-version = "=7.0.0-rc.1"
+version = "=7.0.0"
 features = [
     "local-consensus",
     "test-dependencies",

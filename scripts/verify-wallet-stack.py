@@ -19,11 +19,10 @@ forked = {
     'zcash_protocol', 'zcash_address', 'zcash_transparent', 'zcash_note_encryption',
     'zip321', 'zcash_script',
 }
-COMMON = '7.0.0-rc.1'
-# Zakura crates outside the Common version line, pinned to what the zipherd
-# v0.2.0 / Zakura 1.10.0 release resolves with Common 7.0.0-rc.1.
+COMMON = '7.0.0'
+# Zakura crates outside the Common version line, pinned to the reviewed versions.
 ZAKURA_EXCEPTIONS = {
-    'zakura-pczt': '0.2.0-rc.1', 'zakura-zcash-script': '0.0.4-rc.1',
+    'zakura-pczt': '0.2.0-rc.1', 'zakura-zcash-script': '0.0.4',
     'zakura-bento': '0.1.0', 'zakura-bento-core': '0.1.0', 'zakura-bento-macros': '0.1.0',
     'zakura-sensei': '0.2.0-rc.1', 'zakura-sensei-artifacts': '0.3.0-rc.1',
     'zakura-sensei-macros': '0.1.2-rc.1', 'zakura-sensei-shared': '0.3.0-rc.1',
