@@ -32,6 +32,14 @@ on:
       - ".github/workflows/testnet-ci.yml"
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+# Only a newer revision of the same PR can supersede an in-flight run.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   CARGO_TERM_COLOR: always
   ZIPHER_DATA_DIR: /tmp/zipher-testnet
@@ -54,6 +62,8 @@ jobs:
 
   test:
     runs-on: ubuntu-22.04
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
     defaults:
       run:
         working-directory: rust
@@ -64,16 +74,16 @@ jobs:
           submodules: recursive
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Cache cargo
-        uses: actions/cache@v4
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            rust/target
-          key: testnet-ci-${{ hashFiles('rust/Cargo.lock') }}
+          toolchain: "1.100.1"
+          components: clippy
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: rust
+          cache-bin: "false"
 
       - name: Install system dependencies
         run: |
@@ -104,22 +114,21 @@ jobs:
       - name: Run unit tests
         run: cargo test --locked --workspace --exclude rust_lib_zipher
 
-      - name: Build CLI (release)
-        run: cargo build --locked --release -p zipher-cli
-
-      - name: Smoke test - CLI help
-        run: ./target/release/zipher-cli --help
-
-      - name: Smoke test - version
-        run: ./target/release/zipher-cli --version
-
-      - name: Build MCP server
-        run: cargo build --locked --release -p zipher-mcp-server
-
-      - name: Smoke test - MCP version and help
+      - name: Build and smoke-test CLI and MCP server
         run: |
-          ./target/release/zipher-mcp-server --version
-          ./target/release/zipher-mcp-server --help
+          # PRs reuse the development artifacts from cargo test. Pushes and
+          # manual runs still exercise the fully optimized binaries.
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            cargo build --locked -p zipher-cli -p zipher-mcp-server
+            bin=target/debug
+          else
+            cargo build --locked --release -p zipher-cli -p zipher-mcp-server
+            bin=target/release
+          fi
+          for tool in zipher-cli zipher-mcp-server; do
+            "$bin/$tool" --help
+            "$bin/$tool" --version
+          done
 
       - name: Clippy
         run: cargo clippy --locked -p zipher-cli -p zipher-mcp-server -p zipher-engine
