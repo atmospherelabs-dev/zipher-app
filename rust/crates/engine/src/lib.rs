@@ -1,5 +1,6 @@
 pub mod audit;
 pub mod cipherpay;
+pub mod combine;
 pub mod evm;
 pub mod evm_pay;
 pub mod evm_swap;
@@ -23,6 +24,7 @@ pub mod send;
 pub mod session;
 pub mod swap;
 pub mod sync;
+pub mod tx_size;
 pub mod types;
 pub mod vault;
 pub mod wallet;

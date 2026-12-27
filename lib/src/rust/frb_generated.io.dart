@@ -42,6 +42,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool dco_decode_bool(dynamic raw);
 
   @protected
+  EngineCombineProposal dco_decode_box_autoadd_engine_combine_proposal(
+      dynamic raw);
+
+  @protected
   double dco_decode_box_autoadd_f_64(dynamic raw);
 
   @protected
@@ -55,6 +59,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   EngineBroadcastStatus dco_decode_engine_broadcast_status(dynamic raw);
+
+  @protected
+  EngineCombinePlan dco_decode_engine_combine_plan(dynamic raw);
+
+  @protected
+  EngineCombineProposal dco_decode_engine_combine_proposal(dynamic raw);
 
   @protected
   EngineDelegationResult dco_decode_engine_delegation_result(dynamic raw);
@@ -285,6 +295,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String? dco_decode_opt_String(dynamic raw);
 
   @protected
+  EngineCombineProposal? dco_decode_opt_box_autoadd_engine_combine_proposal(
+      dynamic raw);
+
+  @protected
   double? dco_decode_opt_box_autoadd_f_64(dynamic raw);
 
   @protected
@@ -356,6 +370,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool sse_decode_bool(SseDeserializer deserializer);
 
   @protected
+  EngineCombineProposal sse_decode_box_autoadd_engine_combine_proposal(
+      SseDeserializer deserializer);
+
+  @protected
   double sse_decode_box_autoadd_f_64(SseDeserializer deserializer);
 
   @protected
@@ -369,6 +387,14 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   EngineBroadcastStatus sse_decode_engine_broadcast_status(
+      SseDeserializer deserializer);
+
+  @protected
+  EngineCombinePlan sse_decode_engine_combine_plan(
+      SseDeserializer deserializer);
+
+  @protected
+  EngineCombineProposal sse_decode_engine_combine_proposal(
       SseDeserializer deserializer);
 
   @protected
@@ -630,6 +656,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String? sse_decode_opt_String(SseDeserializer deserializer);
 
   @protected
+  EngineCombineProposal? sse_decode_opt_box_autoadd_engine_combine_proposal(
+      SseDeserializer deserializer);
+
+  @protected
   double? sse_decode_opt_box_autoadd_f_64(SseDeserializer deserializer);
 
   @protected
@@ -705,6 +735,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_bool(bool self, SseSerializer serializer);
 
   @protected
+  void sse_encode_box_autoadd_engine_combine_proposal(
+      EngineCombineProposal self, SseSerializer serializer);
+
+  @protected
   void sse_encode_box_autoadd_f_64(double self, SseSerializer serializer);
 
   @protected
@@ -719,6 +753,14 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_engine_broadcast_status(
       EngineBroadcastStatus self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_engine_combine_plan(
+      EngineCombinePlan self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_engine_combine_proposal(
+      EngineCombineProposal self, SseSerializer serializer);
 
   @protected
   void sse_encode_engine_delegation_result(
@@ -987,6 +1029,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_opt_String(String? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_box_autoadd_engine_combine_proposal(
+      EngineCombineProposal? self, SseSerializer serializer);
 
   @protected
   void sse_encode_opt_box_autoadd_f_64(double? self, SseSerializer serializer);

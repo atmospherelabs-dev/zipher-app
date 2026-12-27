@@ -335,6 +335,9 @@ fn read_transactions(conn: &rusqlite::Connection) -> Result<Vec<EngineTransactio
             && delta.abs() == fee_paid.unwrap().abs()
         {
             "migration"
+        } else if sent_count == 0 && received_count == 0 && has_change && fee_paid.is_some() {
+            // Only change came back: the wallet merged its own notes.
+            "combine"
         } else if sent_count > 0 && has_change {
             "sent"
         } else if received_count > 0 && sent_count == 0 {

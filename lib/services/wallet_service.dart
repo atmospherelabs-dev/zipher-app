@@ -58,6 +58,19 @@ class SendOutcome {
   bool get accepted => broadcast == SendBroadcast.accepted;
 }
 
+/// What combining notes would do now. [totalFee] covers every merge.
+class CombinePlan {
+  const CombinePlan(
+      {required this.notes,
+      required this.merges,
+      required this.notesAfter,
+      required this.totalFee});
+  final int notes;
+  final int merges;
+  final int notesAfter;
+  final int totalFee;
+}
+
 /// The engine stopped unexpectedly while sending. Whether a transaction was
 /// created is unknown, so nothing may be assumed either way.
 class SendUncertainException implements Exception {
@@ -1137,6 +1150,35 @@ class WalletService {
         fee: result.fee.toInt(),
         isExact: result.isExact,
       );
+    } finally {
+      _proposingSend = false;
+    }
+  }
+
+  /// Spendable Ironwood notes. Reads the wallet only, never the network.
+  Future<int> spendableNoteCount() => rust_engine.engineSpendableNoteCount();
+
+  /// What combining notes would do now, and the fee for all of it.
+  Future<CombinePlan> combinePlan() async {
+    _checkBusy();
+    final plan = await rust_engine.engineCombinePlan();
+    return CombinePlan(
+      notes: plan.notes,
+      merges: plan.merges,
+      notesAfter: plan.notesAfter,
+      totalFee: plan.totalFee.toInt(),
+    );
+  }
+
+  /// Leaves the next merge pending for [confirmSendDetailed] and returns its
+  /// fee, at most [maxFee]. Null when nothing is left to combine for that.
+  Future<int?> proposeCombine(int maxFee) async {
+    _checkBusy();
+    _proposalRevision++;
+    _proposingSend = true;
+    try {
+      final merge = await rust_engine.engineProposeCombine(maxFee: BigInt.from(maxFee));
+      return merge?.fee.toInt();
     } finally {
       _proposingSend = false;
     }

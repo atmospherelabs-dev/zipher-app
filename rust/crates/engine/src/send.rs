@@ -138,13 +138,17 @@ fn replace_single_step_pending<T>(slot: &mut Option<T>, step_count: usize, value
     Ok(())
 }
 
-async fn store_pending_send(proposal: ProposalType, fee_snapshot: FeeSnapshot) -> Result<()> {
+pub(crate) async fn store_pending_send(
+    proposal: ProposalType,
+    fee_snapshot: FeeSnapshot,
+) -> Result<()> {
     ensure_single_step(proposal.steps().len())?;
     let guard = ENGINE.lock().await;
     let engine = guard
         .as_ref()
         .ok_or_else(|| anyhow::anyhow!("Wallet closed during proposal creation"))?;
     fee_snapshot.validate_engine(engine)?;
+    crate::tx_size::ensure_relayable(&proposal, &engine.params)?;
     fee_snapshot.expiry_at_review(u32::from(proposal.min_target_height()))?;
     let steps = proposal.steps().len();
     static REVISION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
@@ -501,6 +505,37 @@ fn clear_stale_note_locks(db_data: &mut DbType, db_data_path: &Path) {
             Err(e) => warn!("Failed to clear note locks: {:?}", e),
         }
     }
+}
+
+/// The open wallet's database and network.
+pub(crate) async fn open_active_wallet() -> Result<(DbType, Network)> {
+    let guard = ENGINE.lock().await;
+    let engine = guard
+        .as_ref()
+        .ok_or_else(|| anyhow::anyhow!("Engine not initialized"))?;
+    let db = open_wallet_db(&engine.db_data_path, engine.params, &engine.db_cipher_key)?;
+    Ok((db, engine.params))
+}
+
+/// Open the wallet the fee quote belongs to, ready to build a new proposal:
+/// no external signature may be outstanding, and abandoned locks are released.
+pub(crate) async fn prepare_proposal(fee_snapshot: &FeeSnapshot) -> Result<(DbType, Network)> {
+    let (path, params, key) = {
+        let guard = ENGINE.lock().await;
+        let engine = guard
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("Engine not initialized"))?;
+        fee_snapshot.validate_engine(engine)?;
+        (
+            engine.db_data_path.clone(),
+            engine.params,
+            engine.db_cipher_key.clone(),
+        )
+    };
+    let mut db = open_wallet_db(&path, params, &key)?;
+    check_pczt_lock(&path)?;
+    clear_stale_note_locks(&mut db, &path);
+    Ok((db, params))
 }
 
 // ---------------------------------------------------------------------------
@@ -1271,6 +1306,7 @@ fn propose_and_create_send(
     )?;
 
     ensure_single_step(proposal.steps().len())?;
+    crate::tx_size::ensure_relayable(&proposal, params)?;
     let expiry = fee_snapshot.expiry_at_review(u32::from(proposal.min_target_height()))?;
     let spending_keys = SpendingKeys::from_unified_spending_key(usk);
 
@@ -1320,6 +1356,7 @@ fn propose_and_create_shielding(
     .map_err(|e| anyhow::anyhow!("Shielding proposal failed: {:?}", e))?;
 
     ensure_single_step(proposal.steps().len())?;
+    crate::tx_size::ensure_relayable(&proposal, params)?;
     let expiry = fee_snapshot.expiry_at_review(u32::from(proposal.min_target_height()))?;
     let spending_keys = SpendingKeys::from_unified_spending_key(usk);
 
@@ -1399,6 +1436,7 @@ pub async fn create_shield_pczt() -> Result<Vec<u8>> {
     .map_err(|e| anyhow::anyhow!("Shielding proposal failed: {:?}", e))?;
 
     ensure_single_step(proposal.steps().len())?;
+    crate::tx_size::ensure_relayable(&proposal, &params)?;
     let expiry = fee_snapshot.expiry_at_review(u32::from(proposal.min_target_height()))?;
     let pczt = create_pczt_from_proposal::<
         _,

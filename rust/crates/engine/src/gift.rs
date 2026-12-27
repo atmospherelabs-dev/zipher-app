@@ -1050,6 +1050,7 @@ pub async fn sweep(handle: &str, destination: &str) -> Result<SweepOutcome> {
     if proposal.steps().len() != 1 {
         bail!("Unexpected multi-step claim");
     }
+    crate::tx_size::ensure_relayable(&proposal, &s.params)?;
     let step = proposal.steps().first();
     let fee = step.balance().fee_required().into_u64();
     let amount: u64 = step

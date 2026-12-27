@@ -1200,6 +1200,9 @@ class _TxRowState extends State<_TxRow> {
     } else if (isShielding) {
       label = 'Shielded';
       swapStatusLabel = null;
+    } else if (tx.kind == 'combine') {
+      label = 'Notes combined';
+      swapStatusLabel = null;
     } else if (isMigration) {
       label = 'Migrated to Ironwood';
       swapStatusLabel = null;
