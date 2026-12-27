@@ -1,4 +1,4 @@
-diff --color -ruN zcash_client_backend/Cargo.toml /Users/imaginarium/code/zipher-app/.claude/worktrees/nu8-common-7/rust/vendor/zcash_client_backend/Cargo.toml
+diff -ruN a/Cargo.toml b/Cargo.toml
 --- a/Cargo.toml
 +++ b/Cargo.toml
 @@ -188,14 +188,16 @@
@@ -249,7 +249,7 @@ diff --color -ruN zcash_client_backend/Cargo.toml /Users/imaginarium/code/zipher
 +
 +[dependencies.zipher-rng-compat]
 +path = "../../crates/rng-compat"
-diff --color -ruN zcash_client_backend/src/data_api/anchor_retention.rs /Users/imaginarium/code/zipher-app/.claude/worktrees/nu8-common-7/rust/vendor/zcash_client_backend/src/data_api/anchor_retention.rs
+diff -ruN a/src/data_api/anchor_retention.rs b/src/data_api/anchor_retention.rs
 --- a/src/data_api/anchor_retention.rs
 +++ b/src/data_api/anchor_retention.rs
 @@ -19,9 +19,12 @@
@@ -591,7 +591,7 @@ diff --color -ruN zcash_client_backend/src/data_api/anchor_retention.rs /Users/i
 +        self.spacing
      }
  }
-diff --color -ruN zcash_client_backend/src/data_api/defaults.rs /Users/imaginarium/code/zipher-app/.claude/worktrees/nu8-common-7/rust/vendor/zcash_client_backend/src/data_api/defaults.rs
+diff -ruN a/src/data_api/defaults.rs b/src/data_api/defaults.rs
 --- a/src/data_api/defaults.rs
 +++ b/src/data_api/defaults.rs
 @@ -68,7 +68,9 @@
@@ -605,7 +605,7 @@ diff --color -ruN zcash_client_backend/src/data_api/defaults.rs /Users/imaginari
                  None,
              );
              synthesized_ua.as_ref()
-diff --color -ruN zcash_client_backend/src/data_api/ll/wallet.rs /Users/imaginarium/code/zipher-app/.claude/worktrees/nu8-common-7/rust/vendor/zcash_client_backend/src/data_api/ll/wallet.rs
+diff -ruN a/src/data_api/ll/wallet.rs b/src/data_api/ll/wallet.rs
 --- a/src/data_api/ll/wallet.rs
 +++ b/src/data_api/ll/wallet.rs
 @@ -953,7 +953,10 @@
@@ -620,7 +620,7 @@ diff --color -ruN zcash_client_backend/src/data_api/ll/wallet.rs /Users/imaginar
          let classification = crate::data_api::zip318::classify_decrypted_tx(
              d_tx.tx(),
              d_tx.orchard_outputs(),
-diff --color -ruN zcash_client_backend/src/data_api/wallet/input_selection.rs /Users/imaginarium/code/zipher-app/.claude/worktrees/nu8-common-7/rust/vendor/zcash_client_backend/src/data_api/wallet/input_selection.rs
+diff -ruN a/src/data_api/wallet/input_selection.rs b/src/data_api/wallet/input_selection.rs
 --- a/src/data_api/wallet/input_selection.rs
 +++ b/src/data_api/wallet/input_selection.rs
 @@ -1009,7 +1009,7 @@
@@ -641,7 +641,17 @@ diff --color -ruN zcash_client_backend/src/data_api/wallet/input_selection.rs /U
          ));
      }
  
-@@ -2406,7 +2406,7 @@
+@@ -1799,7 +1799,8 @@
+                 let tr1_fee = fee_rule.fee_required(
+                     params,
+                     BlockHeight::from(target_height),
+-                    [InputSize::Known(P2PKH_STANDARD_INPUT_SIZE)],
++                    [InputSize::Known(P2PKH_STANDARD_INPUT_SIZE)
++                        .for_legacy_spend_at(params, BlockHeight::from(target_height))],
+                     [P2PKH_STANDARD_OUTPUT_SIZE],
+                     0,
+                     0,
+@@ -2406,7 +2407,7 @@
          }
          Address::Unified(ua) if ua.has_sapling() => Ok(PoolType::SAPLING),
          Address::Unified(ua) => Err(InputSelectorError::Selection(
@@ -650,7 +660,7 @@ diff --color -ruN zcash_client_backend/src/data_api/wallet/input_selection.rs /U
          )),
          Address::Transparent(_) | Address::Tex(_) => Err(InputSelectorError::Proposal(
              ProposalError::ShieldingRequiresShieldedRecipient,
-diff --color -ruN zcash_client_backend/src/data_api/wallet.rs /Users/imaginarium/code/zipher-app/.claude/worktrees/nu8-common-7/rust/vendor/zcash_client_backend/src/data_api/wallet.rs
+diff -ruN a/src/data_api/wallet.rs b/src/data_api/wallet.rs
 --- a/src/data_api/wallet.rs
 +++ b/src/data_api/wallet.rs
 @@ -35,11 +35,11 @@
@@ -750,7 +760,7 @@ diff --color -ruN zcash_client_backend/src/data_api/wallet.rs /Users/imaginarium
              }
              Address::Transparent(to) => {
                  add_transparent_output(&mut builder, &mut transparent_output_meta, to)?;
-diff --color -ruN zcash_client_backend/src/data_api.rs /Users/imaginarium/code/zipher-app/.claude/worktrees/nu8-common-7/rust/vendor/zcash_client_backend/src/data_api.rs
+diff -ruN a/src/data_api.rs b/src/data_api.rs
 --- a/src/data_api.rs
 +++ b/src/data_api.rs
 @@ -2233,8 +2233,14 @@
@@ -770,7 +780,7 @@ diff --color -ruN zcash_client_backend/src/data_api.rs /Users/imaginarium/code/z
      }
  
      /// Returns the block hash for the block at the given height, if the
-diff --color -ruN zcash_client_backend/src/fees/common.rs /Users/imaginarium/code/zipher-app/.claude/worktrees/nu8-common-7/rust/vendor/zcash_client_backend/src/fees/common.rs
+diff -ruN a/src/fees/common.rs b/src/fees/common.rs
 --- a/src/fees/common.rs
 +++ b/src/fees/common.rs
 @@ -456,7 +456,7 @@
@@ -782,7 +792,19 @@ diff --color -ruN zcash_client_backend/src/fees/common.rs /Users/imaginarium/cod
                  .is_boundary(_anchor_height)
      };
      #[cfg(feature = "orchard")]
-@@ -1068,9 +1068,7 @@
+@@ -495,7 +495,10 @@
+             ephemeral_balance
+                 .and_then(|b| b.ephemeral_input_amount())
+                 .map(|_| transparent::InputSize::STANDARD_P2PKH),
+-        );
++        )
++        // The transaction builder counts the NU8 sighash record in every legacy
++        // spend. The fee computed here must match it or the build fails.
++        .map(|size| size.for_legacy_spend_at(cfg.params, BlockHeight::from(target_height)));
+     let transparent_output_sizes = transparent_outputs
+         .iter()
+         .map(|i| i.serialized_size())
+@@ -1068,9 +1071,7 @@
                          [output] => constants.is_canonical_denomination(output.value()),
                          _ => false,
                      }
@@ -793,7 +815,7 @@ diff --color -ruN zcash_client_backend/src/fees/common.rs /Users/imaginarium/cod
                  if canonical {
                      BundlePadding::UNPADDED
                  } else {
-diff --color -ruN zcash_client_backend/src/proposal.rs /Users/imaginarium/code/zipher-app/.claude/worktrees/nu8-common-7/rust/vendor/zcash_client_backend/src/proposal.rs
+diff -ruN a/src/proposal.rs b/src/proposal.rs
 --- a/src/proposal.rs
 +++ b/src/proposal.rs
 @@ -7,21 +7,27 @@
@@ -844,7 +866,7 @@ diff --color -ruN zcash_client_backend/src/proposal.rs /Users/imaginarium/code/z
              // ZIP 318 forbids a non-standard fee, which would partition the anonymity set as
              // surely as a non-standard shape. A `ChangeStrategy` may be built on any fee rule,
              // including a fixed non-standard one, so a structurally perfect crossing can still
-diff --color -ruN zcash_client_backend/src/proto/service.rs /Users/imaginarium/code/zipher-app/.claude/worktrees/nu8-common-7/rust/vendor/zcash_client_backend/src/proto/service.rs
+diff -ruN a/src/proto/service.rs b/src/proto/service.rs
 --- a/src/proto/service.rs
 +++ b/src/proto/service.rs
 @@ -92,6 +92,15 @@
@@ -897,7 +919,7 @@ diff --color -ruN zcash_client_backend/src/proto/service.rs /Users/imaginarium/c
                      ),
                  );
              self.inner.unary(req, path, codec).await
-diff --color -ruN zcash_client_backend/src/proto.rs /Users/imaginarium/code/zipher-app/.claude/worktrees/nu8-common-7/rust/vendor/zcash_client_backend/src/proto.rs
+diff -ruN a/src/proto.rs b/src/proto.rs
 --- a/src/proto.rs
 +++ b/src/proto.rs
 @@ -367,7 +367,7 @@

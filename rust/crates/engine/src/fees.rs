@@ -109,14 +109,13 @@ impl FeeSnapshot {
         })
     }
 
+    /// ZIP 317 at this quote's marginal fee. The input and output sizes stay the
+    /// standard ones for the target height: NU8 changed them, and the builder
+    /// rejects a proposal priced with fixed pre-NU8 sizes.
     pub(crate) fn fee_rule(&self) -> Result<zip317::FeeRule> {
-        zip317::FeeRule::non_standard(
+        Ok(zip317::FeeRule::standard().with_marginal_fee(
             Zatoshis::from_u64(self.marginal_fee()).context("Invalid network fee")?,
-            zip317::GRACE_ACTIONS,
-            zip317::P2PKH_STANDARD_INPUT_SIZE,
-            zip317::P2PKH_STANDARD_OUTPUT_SIZE,
-        )
-        .ok_or_else(|| anyhow::anyhow!("Invalid fee rule parameters"))
+        ))
     }
 
     /// Keep this reviewed fee signable while the owner decides on their phone.
@@ -547,5 +546,109 @@ mod tests {
             .await
             .is_err());
         assert_eq!(server.state.fee_request_count.load(Ordering::SeqCst), 0);
+    }
+
+    #[derive(Debug)]
+    struct TransparentInput {
+        outpoint: zcash_transparent::bundle::OutPoint,
+        coin: zcash_transparent::bundle::TxOut,
+    }
+
+    impl zcash_primitives::transaction::fees::transparent::InputView for TransparentInput {
+        fn outpoint(&self) -> &zcash_transparent::bundle::OutPoint {
+            &self.outpoint
+        }
+        fn coin(&self) -> &zcash_transparent::bundle::TxOut {
+            &self.coin
+        }
+    }
+
+    /// The fee the transaction builder demands for shielding `inputs` P2PKH
+    /// coins into one padded Ironwood bundle (`Builder::get_fee`).
+    fn builder_shielding_fee(fee: &FeeSnapshot, inputs: usize, height: u32) -> u64 {
+        use zcash_primitives::transaction::fees::{transparent::InputSize, FeeRule};
+        let network = Network::MainNetwork;
+        u64::from(
+            fee.fee_rule()
+                .unwrap()
+                .fee_required(
+                    &network,
+                    height.into(),
+                    (0..inputs).map(|_| {
+                        InputSize::STANDARD_P2PKH.for_legacy_spend_at(&network, height.into())
+                    }),
+                    [],
+                    0,
+                    0,
+                    0,
+                    2,
+                )
+                .unwrap(),
+        )
+    }
+
+    /// From NU8 the builder counts one more byte per transparent input. A
+    /// proposal that does not is rejected with `InsufficientFunds`.
+    #[test]
+    fn shielding_proposals_pay_what_the_builder_demands() {
+        use zcash_client_backend::data_api::anchor_retention::{
+            AnchorRetentionInterval, PoolMigrationParams,
+        };
+        use zcash_client_backend::fees::{
+            orchard as orchard_fees, sapling as sapling_fees, ChangeStrategy, DustOutputPolicy,
+        };
+        const NU8: u32 = 3_685_000;
+        let fee = quote(1_000, false).unwrap();
+        let strategy = zcash_client_backend::fees::zip317::SingleOutputChangeStrategy::<
+            _,
+            crate::send::DbType,
+        >::new(
+            fee.fee_rule().unwrap(),
+            None,
+            zcash_protocol::ShieldedPool::Orchard,
+            DustOutputPolicy::default(),
+        );
+        for height in [NU8 - 1, NU8, NU8 + 40_000] {
+            for count in [1usize, 2, 15, 16, 17, 32, 160] {
+                let inputs: Vec<_> = (0..count)
+                    .map(|n| TransparentInput {
+                        outpoint: zcash_transparent::bundle::OutPoint::new([7; 32], n as u32),
+                        coin: zcash_transparent::bundle::TxOut::new(
+                            Zatoshis::const_from_u64(1_000_000),
+                            zcash_transparent::address::TransparentAddress::PublicKeyHash([9; 20])
+                                .script()
+                                .into(),
+                        ),
+                    })
+                    .collect();
+                let balance = strategy
+                    .compute_balance::<_, u32>(
+                        &Network::MainNetwork,
+                        zcash_protocol::consensus::BlockHeight::from(height).into(),
+                        (height - 1).into(),
+                        &PoolMigrationParams::new(
+                            zcash_protocol::zip318::BlockSpacing::with_nu7_activation(
+                                3_543_405.into(),
+                            ),
+                            AnchorRetentionInterval::ZIP_318,
+                        ),
+                        &inputs,
+                        &[] as &[zcash_transparent::bundle::TxOut],
+                        &sapling_fees::EmptyBundleView,
+                        &orchard_fees::EmptyBundleView,
+                        &orchard_fees::EmptyBundleView,
+                        None,
+                        &(),
+                    )
+                    .unwrap();
+                assert_eq!(
+                    u64::from(balance.fee_required()),
+                    builder_shielding_fee(&fee, count, height),
+                    "{count} inputs at height {height}"
+                );
+            }
+        }
+        // One coin: one transparent action plus two Ironwood actions.
+        assert_eq!(builder_shielding_fee(&fee, 1, NU8), 3_000);
     }
 }

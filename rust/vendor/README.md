@@ -44,8 +44,11 @@ migration.
   Zipher derives no post-quantum receivers; the type is still provisional.
 - `zcash_script` is the Zakura package used by Common 7's transparent crate, so
   one script crate is in the graph.
-- ZIP 317 revision 3 only changes PQ transparent input weighting; fees for
-  Zipher's transactions are unchanged.
+- ZIP 317 revision 3 counts 160 bytes per action for legacy transparent inputs
+  instead of 150, and from NU8 the builder adds one sighash byte to each input.
+  The change strategy and the TEX fee estimate size inputs with
+  `InputSize::for_legacy_spend_at`, as the builder does, or it rejects the
+  proposal. Fees without transparent inputs are unchanged.
 
 ## NU7 changes
 

@@ -1799,7 +1799,8 @@ where
                 let tr1_fee = fee_rule.fee_required(
                     params,
                     BlockHeight::from(target_height),
-                    [InputSize::Known(P2PKH_STANDARD_INPUT_SIZE)],
+                    [InputSize::Known(P2PKH_STANDARD_INPUT_SIZE)
+                        .for_legacy_spend_at(params, BlockHeight::from(target_height))],
                     [P2PKH_STANDARD_OUTPUT_SIZE],
                     0,
                     0,
