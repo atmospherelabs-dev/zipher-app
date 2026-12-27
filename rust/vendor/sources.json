@@ -6,7 +6,7 @@
       "version": "0.24.0",
       "sha256": "07ad58d8ca5daacbc089bf82ec09e45cf2a8be40adeb40b9399b16545c81a528",
       "source": "https://crates.io/api/v1/crates/zcash_client_backend/0.24.0/download",
-      "patch_sha256": "a94e1a72bd51ba29b792032352ac15ade5befdb61b9c116056159b77cb696a3a"
+      "patch_sha256": "4096e820d3d5bb271b87292256207fe901732443e23ff4d9d5e63c2ccc75ad83"
     },
     {
       "crate": "zcash_client_sqlite",

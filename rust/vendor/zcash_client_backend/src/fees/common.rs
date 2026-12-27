@@ -495,7 +495,10 @@ where
             ephemeral_balance
                 .and_then(|b| b.ephemeral_input_amount())
                 .map(|_| transparent::InputSize::STANDARD_P2PKH),
-        );
+        )
+        // The transaction builder counts the NU8 sighash record in every legacy
+        // spend. The fee computed here must match it or the build fails.
+        .map(|size| size.for_legacy_spend_at(cfg.params, BlockHeight::from(target_height)));
     let transparent_output_sizes = transparent_outputs
         .iter()
         .map(|i| i.serialized_size())
