@@ -253,6 +253,8 @@ pub(crate) struct BroadcastFailure {
     /// A node examined the transaction and refused it. When false no server
     /// confirmed receipt, so it may not have left the device.
     pub rejected: bool,
+    /// False when the transaction was certainly handed to no server.
+    pub submitted: bool,
     pub message: String,
 }
 
@@ -260,6 +262,7 @@ impl BroadcastFailure {
     fn not_submitted(error: anyhow::Error) -> Self {
         Self {
             rejected: false,
+            submitted: false,
             message: format!("{error:#}"),
         }
     }
@@ -317,6 +320,7 @@ fn classify_broadcast(replies: Vec<ServerReply>) -> std::result::Result<usize, B
         match reply {
             ServerReply::Rejected(message) => {
                 return Err(BroadcastFailure {
+                    submitted: true,
                     rejected: true,
                     message: format!("Broadcast rejected: {}", message),
                 })
@@ -328,6 +332,7 @@ fn classify_broadcast(replies: Vec<ServerReply>) -> std::result::Result<usize, B
         }
     }
     Err(BroadcastFailure {
+        submitted: true,
         rejected: false,
         message: format!(
             "Broadcast failed on all {} servers: {}",
@@ -658,6 +663,9 @@ pub enum BroadcastStatus {
 pub struct SendOutcome {
     pub txid: String,
     pub status: BroadcastStatus,
+    /// False when the transaction was certainly handed to no server. With
+    /// `resubmits` also false, it never will be.
+    pub submitted: bool,
     /// The raw transaction is saved, so sync maintenance resubmits it until it
     /// is mined or expires.
     pub resubmits: bool,
@@ -767,6 +775,7 @@ async fn build_and_broadcast(
     let not_accepted = |status, resubmits, detail: String| SendOutcome {
         txid: txid.to_string(),
         status,
+        submitted: false,
         resubmits,
         detail: Some(detail),
     };
@@ -857,6 +866,7 @@ async fn build_and_broadcast(
             Ok(SendOutcome {
                 txid: txid.to_string(),
                 status: BroadcastStatus::Accepted,
+                submitted: true,
                 resubmits,
                 detail: None,
             })
@@ -866,15 +876,18 @@ async fn build_and_broadcast(
                 "Transaction {} stored but not accepted (resubmits={}): {}",
                 txid, resubmits, failure.message
             );
-            Ok(not_accepted(
-                if failure.rejected {
-                    BroadcastStatus::Rejected
-                } else {
-                    BroadcastStatus::Unreachable
-                },
-                resubmits,
-                failure.message,
-            ))
+            Ok(SendOutcome {
+                submitted: failure.submitted,
+                ..not_accepted(
+                    if failure.rejected {
+                        BroadcastStatus::Rejected
+                    } else {
+                        BroadcastStatus::Unreachable
+                    },
+                    resubmits,
+                    failure.message,
+                )
+            })
         }
     }
 }

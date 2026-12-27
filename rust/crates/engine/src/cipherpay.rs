@@ -93,7 +93,11 @@ pub struct InvoiceStatus {
 
 /// Get invoice status from CipherPay. Takes the same references as paying does.
 pub async fn check_invoice(invoice: &str) -> Result<InvoiceStatus> {
-    let invoice_id = invoice_id_from_ref(invoice)?;
+    // Reading, unlike paying, also works by memo code.
+    let invoice_id = match invoice.trim() {
+        memo if is_memo_code(memo) => memo.to_string(),
+        other => invoice_id_from_ref(other)?,
+    };
     let base = resolve_url();
 
     let resp = public_client()?

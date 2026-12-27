@@ -184,7 +184,7 @@ fn reserve(data_dir: &str, address: &str, amount: u64, fee: u64, context_id: &Op
     let mut conn = open_audit_db(data_dir)?;
     let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     if let Some(reference) = reference {
-        if let Some(earlier) = attempt_on(&tx, reference)? {
+        if let Some(earlier) = attempt_on(&tx, reference, Some(address))? {
             anyhow::bail!("{earlier}");
         }
     }
@@ -208,21 +208,25 @@ pub struct EarlierAttempt {
 
 impl std::fmt::Display for EarlierAttempt {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "PAYMENT_ALREADY_ATTEMPTED: this wallet already signed a payment for this at {} ({}). \
+        write!(f, "PAYMENT_ALREADY_ATTEMPTED: this wallet already started a payment for this at {} ({}). \
             Check that payment's status; do not pay it again.", self.timestamp,
             self.txid.as_deref().map_or("transaction id unknown".into(), |t| format!("transaction {t}")))
     }
 }
 
 pub fn earlier_attempt(data_dir: &str, reference: &str) -> Result<Option<EarlierAttempt>> {
-    attempt_on(&open_audit_db(data_dir)?, reference)
+    attempt_on(&open_audit_db(data_dir)?, reference, None)
 }
 
-fn attempt_on(conn: &Connection, reference: &str) -> Result<Option<EarlierAttempt>> {
+/// With `address`, a recent spend to it that carries no reference counts too: an
+/// older version, or an ordinary send, may have paid the same thing.
+fn attempt_on(conn: &Connection, reference: &str, address: Option<&str>) -> Result<Option<EarlierAttempt>> {
     use rusqlite::OptionalExtension;
     Ok(conn.query_row(
-        "SELECT timestamp, txid FROM spend_reservations WHERE reference=?1 ORDER BY id DESC LIMIT 1",
-        [reference], |r| Ok(EarlierAttempt { timestamp: r.get(0)?, txid: r.get(1)? })).optional()?)
+        "SELECT timestamp, txid FROM spend_reservations WHERE reference=?1
+         OR (reference IS NULL AND address=?2 AND timestamp >= strftime('%Y-%m-%dT%H:%M:%fZ','now','-1 day'))
+         ORDER BY id DESC LIMIT 1",
+        rusqlite::params![reference, address], |r| Ok(EarlierAttempt { timestamp: r.get(0)?, txid: r.get(1)? })).optional()?)
 }
 
 /// Return a reservation whose transaction was certainly never broadcast.
@@ -291,8 +295,11 @@ mod tests {
         // The process died, or the broadcast was unclear: still blocked.
         assert!(once("invoice:1").unwrap_err().to_string().contains("PAYMENT_ALREADY_ATTEMPTED"));
         once("invoice:2").unwrap();
-        // Same address without a reference (ordinary sends) is not affected.
-        reserve_spend(d,"a",10,1,&None,&policy).unwrap();
+        // Ordinary sends are never blocked, but one to an invoice's address
+        // counts as an attempt to pay it.
+        reserve_spend(d,"b",10,1,&None,&policy).unwrap();
+        reserve_spend(d,"b",10,1,&None,&policy).unwrap();
+        assert!(reserve_spend_once(d,"b",10,1,&None,&policy,"invoice:4").is_err());
         settle_spend(d,id,"tx1").unwrap();
         assert!(once("invoice:1").unwrap_err().to_string().contains("transaction tx1"));
         // A settled spend cannot be released.
@@ -312,7 +319,9 @@ mod tests {
              address TEXT NOT NULL, amount INTEGER NOT NULL, fee INTEGER NOT NULL, context_id TEXT, txid TEXT);
              INSERT INTO spend_reservations(address,amount,fee) VALUES('a',5,1);").unwrap();
         assert_eq!(daily_spent(d).unwrap(),6);
-        reserve_spend_once(d,"a",10,1,&None,&Default::default(),"invoice:1").unwrap();
+        // The old row paid this address without saying what for.
+        assert!(reserve_spend_once(d,"a",10,1,&None,&Default::default(),"invoice:1").is_err());
+        reserve_spend_once(d,"b",10,1,&None,&Default::default(),"invoice:1").unwrap();
         assert_eq!(daily_spent(d).unwrap(),17);
         std::fs::remove_dir_all(path).unwrap();
     }

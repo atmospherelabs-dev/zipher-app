@@ -364,9 +364,6 @@ struct ReviewedSend {
     /// paired phone. confirm_send signs only after the phone's signed approval
     /// of exactly this request verifies.
     approval: Option<zipher_engine::hitl::ApprovalRequest>,
-    /// The phone's approval verified. The relay hands a decision over only
-    /// once, so it is kept here for a retry within the approval window.
-    approval_verified: bool,
     /// Set by pay_invoice. confirm_send re-reads the invoice and signs only if
     /// it is still payable with exactly this address, amount and memo.
     invoice: Option<zipher_engine::cipherpay::InvoicePayment>,
@@ -392,16 +389,20 @@ impl ZipherMcpServer {
         amount: u64, fee: u64, context_id: &Option<String>) -> Result<String> {
         self.sign_and_send(seed, &ReviewedSend {
             id: String::new(), address: address.into(), amount, fee,
-            context_id: context_id.clone(), approval: None, approval_verified: false, invoice: None,
+            context_id: context_id.clone(), approval: None, invoice: None,
         }).await
     }
 
-    /// Reserve budget for exactly the reviewed send. A verified phone approval
-    /// stands in for the approval threshold only: per-transaction, daily,
-    /// allowlist and context rules still apply.
+    /// Reserve budget for exactly the reviewed send. confirm_send gets here only
+    /// after the phone approved it, which stands in for the approval threshold:
+    /// per-transaction, daily, allowlist and context rules still apply. The
+    /// approval must also still be current, as network checks come in between.
     fn reserve_reviewed(&self, send: &ReviewedSend) -> Result<i64> {
         let mut policy = zipher_engine::policy::load_policy_checked(&self.data_dir)?;
-        if send.approval.is_some() && send.approval_verified {
+        if let Some(approval) = &send.approval {
+            if unix_now() > approval.expires_at {
+                anyhow::bail!("INVALID_PROPOSAL: the phone approval expired before signing; nothing was sent. Propose the payment again.");
+            }
             policy.approval_threshold = 0;
         }
         match &send.invoice {
@@ -423,42 +424,53 @@ impl ZipherMcpServer {
         // not an ambiguous broadcast that should reserve the daily budget.
         zipher_engine::send::preflight_confirm_send().await?;
         let reservation = self.reserve_reviewed(send)?;
-        let outcome = match zipher_engine::send::confirm_send_outcome(seed).await {
-            Ok(outcome) => outcome,
-            // Nothing was broadcast, so the budget and the invoice are free again.
-            Err(e) => {
-                zipher_engine::audit::release_unsent(&self.data_dir, reservation)?;
-                return Err(e);
-            }
+        let outcome = zipher_engine::send::confirm_send_outcome(seed).await;
+        self.finish_spend(reservation, outcome)
+    }
+
+    /// Turn what happened to a reserved spend into its result. The budget and the
+    /// invoice are freed only when the transaction certainly reached no server.
+    fn finish_spend(&self, reservation: i64, outcome: Result<zipher_engine::send::SendOutcome>) -> Result<String> {
+        use zipher_engine::send::BroadcastStatus;
+        let release = || if let Err(e) = zipher_engine::audit::release_unsent(&self.data_dir, reservation) {
+            // Stays reserved: the safe side. Do not hide the real error.
+            tracing::error!("Could not release an unsent reservation: {e:#}");
         };
-        // The reservation stands from here on. Losing its receipt must not hide
-        // the transaction: budget stays counted, and the caller gets the txid.
+        let outcome = match outcome {
+            Ok(outcome) => outcome,
+            Err(e) => { release(); return Err(e); }
+        };
+        if let Some(detail) = &outcome.detail {
+            tracing::warn!("Transaction {} not accepted: {detail}", outcome.txid);
+        }
+        if !outcome.submitted && !outcome.resubmits {
+            release();
+            anyhow::bail!("No connection to send it: the payment reached no server and nothing was sent. Propose it again.");
+        }
+        zipher_engine::policy::record_confirm();
+        // Losing the receipt must not hide the transaction: budget stays
+        // counted, and the caller still gets the txid.
         if let Err(e) = zipher_engine::audit::settle_spend(&self.data_dir, reservation, &outcome.txid) {
             tracing::error!("Transaction {} needs its budget receipt reconciled: {e:#}", outcome.txid);
         }
-        broadcast_result(outcome)
+        let what = match outcome.status {
+            BroadcastStatus::Accepted => return Ok(outcome.txid),
+            BroadcastStatus::Unreachable => "no server confirmed receiving it",
+            BroadcastStatus::Rejected => "a server refused it",
+        };
+        // A lost reply can hide a delivered transaction.
+        anyhow::bail!("BROADCAST_UNCERTAIN: transaction {} was signed but {what}. It may still have been \
+            delivered. Do not send this payment again; check the transaction or the invoice status first.",
+            outcome.txid)
     }
+}
+
+fn unix_now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(u64::MAX, |d| d.as_secs())
 }
 
 fn invoice_reference(invoice_id: &str) -> String {
     format!("cipherpay-invoice:{invoice_id}")
-}
-
-/// Only an accepted broadcast is a success. Anything else keeps the txid and
-/// says not to pay again: a lost reply can hide a delivered transaction.
-fn broadcast_result(outcome: zipher_engine::send::SendOutcome) -> Result<String> {
-    use zipher_engine::send::BroadcastStatus;
-    let what = match outcome.status {
-        BroadcastStatus::Accepted => return Ok(outcome.txid),
-        BroadcastStatus::Unreachable => "no server confirmed receiving it",
-        BroadcastStatus::Rejected => "a server refused it",
-    };
-    if let Some(detail) = &outcome.detail {
-        tracing::warn!("Transaction {} not accepted: {detail}", outcome.txid);
-    }
-    anyhow::bail!("BROADCAST_UNCERTAIN: transaction {} was signed but {what}. It may still have been \
-        delivered. Do not send this payment again; check the transaction or the invoice status first.",
-        outcome.txid)
 }
 
 #[tool_router]
@@ -694,7 +706,6 @@ impl ZipherMcpServer {
                     address: params.address.clone(), amount: send_amount, fee,
                     context_id: params.context_id.clone(),
                     approval,
-                    approval_verified: false,
                     invoice,
                 });
                 if let Some(expires_at) = expires_at {
@@ -789,47 +800,6 @@ impl ZipherMcpServer {
                 _ => return err_code_response(INVALID_PROPOSAL, "Proposal replaced or context changed. Review again."),
             }
         };
-        if let Some(request) = &held.approval {
-            use zipher_engine::hitl::ApprovalOutcome;
-            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
-                .map_or(u64::MAX, |d| d.as_secs());
-            let outcome = if held.approval_verified {
-                // Already verified on an earlier call that could not go on.
-                if now <= request.expires_at && zipher_engine::hitl::is_paired(&self.data_dir) {
-                    ApprovalOutcome::Approved
-                } else {
-                    ApprovalOutcome::Expired
-                }
-            } else {
-                match zipher_engine::hitl::check_approval(&self.data_dir, request).await {
-                    Ok(o) => o,
-                    // Relay unreachable: keep the proposal so the agent can retry.
-                    Err(e) => return err_code_response(APPROVAL_PENDING, &format!("Could not check the approval yet: {e:#}")),
-                }
-            };
-            if outcome == ApprovalOutcome::Approved {
-                if let Some(p) = self.reviewed_send.lock().await.as_mut().filter(|p| p.id == held.id) {
-                    p.approval_verified = true;
-                }
-            }
-            let refusal = match outcome {
-                zipher_engine::hitl::ApprovalOutcome::Approved => None,
-                zipher_engine::hitl::ApprovalOutcome::Pending => {
-                    return err_code_response(APPROVAL_PENDING, "Waiting for the owner to approve on their phone. Call confirm_send again shortly.");
-                }
-                zipher_engine::hitl::ApprovalOutcome::Rejected => Some("The owner rejected this payment on their phone."),
-                zipher_engine::hitl::ApprovalOutcome::Expired => Some("The approval request expired. Propose the send again if it is still needed."),
-            };
-            if let Some(reason) = refusal {
-                self.reviewed_send.lock().await.take();
-                zipher_engine::audit::log_event(
-                    &self.data_dir, "confirm_send", Some(&held.address),
-                    Some(held.amount), Some(held.fee), held.context_id.as_deref(),
-                    None, Some(reason),
-                ).ok();
-                return err_code_response(APPROVAL_REJECTED, reason);
-            }
-        }
         if let Some(invoice) = &held.invoice {
             // The invoice may have expired, been paid or moved to a cross-chain
             // route since review. Sign only if it still asks for exactly this.
@@ -855,6 +825,32 @@ impl ZipherMcpServer {
                     None, Some(&format!("invoice {}: {reason}", invoice.invoice_id)),
                 ).ok();
                 return err_code_response(INVALID_PROPOSAL, &format!("Invoice no longer payable as reviewed; nothing was sent. {reason}"));
+            }
+        }
+        // Last, because the relay hands the decision over only once: nothing that
+        // can be retried may come between it and signing.
+        if let Some(request) = &held.approval {
+            let outcome = match zipher_engine::hitl::check_approval(&self.data_dir, request).await {
+                Ok(o) => o,
+                // Relay unreachable: keep the proposal so the agent can retry.
+                Err(e) => return err_code_response(APPROVAL_PENDING, &format!("Could not check the approval yet: {e:#}")),
+            };
+            let refusal = match outcome {
+                zipher_engine::hitl::ApprovalOutcome::Approved => None,
+                zipher_engine::hitl::ApprovalOutcome::Pending => {
+                    return err_code_response(APPROVAL_PENDING, "Waiting for the owner to approve on their phone. Call confirm_send again shortly.");
+                }
+                zipher_engine::hitl::ApprovalOutcome::Rejected => Some("The owner rejected this payment on their phone."),
+                zipher_engine::hitl::ApprovalOutcome::Expired => Some("The approval request expired. Propose the send again if it is still needed."),
+            };
+            if let Some(reason) = refusal {
+                self.reviewed_send.lock().await.take();
+                zipher_engine::audit::log_event(
+                    &self.data_dir, "confirm_send", Some(&held.address),
+                    Some(held.amount), Some(held.fee), held.context_id.as_deref(),
+                    None, Some(reason),
+                ).ok();
+                return err_code_response(APPROVAL_REJECTED, reason);
             }
         }
         let reviewed = {
@@ -2153,23 +2149,9 @@ mod security_tests {
     /// Tests that point CIPHERPAY_URL at a fixture take turns.
     static CIPHERPAY_ENV: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-    #[test]
-    fn unclear_broadcasts_keep_the_txid_and_are_never_retryable() {
-        use zipher_engine::send::{BroadcastStatus, SendOutcome};
-        let outcome = |status| SendOutcome {
-            txid: "abc123".into(), status, resubmits: false,
-            detail: Some("transport connection timed out at lwd.example".into()),
-        };
-        assert_eq!(broadcast_result(outcome(BroadcastStatus::Accepted)).unwrap(), "abc123");
-        for status in [BroadcastStatus::Unreachable, BroadcastStatus::Rejected] {
-            let out = err_response(&broadcast_result(outcome(status)).unwrap_err());
-            assert!(out.contains(r#""error_code": "BROADCAST_UNCERTAIN""#), "{out}");
-            assert!(out.contains("abc123") && !out.contains("lwd.example"), "{out}");
-        }
-    }
-
     #[tokio::test]
-    async fn an_attempted_invoice_is_refused_and_approval_lifts_only_the_threshold() {
+    async fn an_invoice_is_paid_once_and_approval_lifts_only_the_threshold() {
+        use zipher_engine::send::{BroadcastStatus, SendOutcome};
         const ID: &str = "0f8fad5b-d9cb-469f-a165-70867728950e";
         let dir = std::env::temp_dir().join(format!("zipher-mcp-once-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -2184,13 +2166,13 @@ mod security_tests {
             seed_source: Arc::new(SeedSource::None),
             reviewed_send: Arc::new(tokio::sync::Mutex::new(None)),
         };
+        let approval = |expires_at: u64| Some(serde_json::from_value(serde_json::json!({
+            "approval_id": "a", "network": "main", "address": "u1shop", "amount": 700_006, "fee": 10_000,
+            "memo": null, "context_id": null, "tool": "pay_invoice", "created_at": 0, "expires_at": expires_at,
+        })).unwrap());
         let mut send = ReviewedSend {
             id: "p".into(), address: "u1shop".into(), amount: 700_006, fee: 10_000, context_id: None,
-            approval: Some(serde_json::from_value(serde_json::json!({
-                "approval_id": "a", "network": "main", "address": "u1shop", "amount": 700_006, "fee": 10_000,
-                "memo": null, "context_id": null, "tool": "pay_invoice", "created_at": 0, "expires_at": 0,
-            })).unwrap()),
-            approval_verified: false,
+            approval: None,
             invoice: Some(zipher_engine::cipherpay::InvoicePayment {
                 invoice_id: ID.into(), address: "u1shop".into(), amount_zatoshis: 700_006,
                 memo: "CP-AB12CD34".into(), platform_fee_not_sent_zatoshis: 0,
@@ -2198,19 +2180,36 @@ mod security_tests {
         };
         let refused = |s: &ReviewedSend| err_response(&server.reserve_reviewed(s).unwrap_err());
         assert!(refused(&send).contains(APPROVAL_REQUIRED));
-        send.approval_verified = true;
+        send.approval = approval(1);
+        assert!(refused(&send).contains("approval expired"));
+        send.approval = approval(unix_now() + 60);
         policy(600_000);
         assert!(refused(&send).contains(POLICY_EXCEEDED), "approval must not lift the per-send cap");
         policy(1_000_000);
-        server.reserve_reviewed(&send).unwrap();
 
-        // The reservation alone (unclear broadcast, crash) blocks a second payment,
-        // before the shop is even asked.
+        let outcome = |status, submitted| Ok(SendOutcome {
+            txid: "abc123".into(), status, submitted, resubmits: false,
+            detail: Some("transport connection timed out at lwd.example".into()),
+        });
+        // Certainly unsent, or never built: budget and invoice are free again.
+        for failure in [outcome(BroadcastStatus::Unreachable, false), Err(anyhow::anyhow!("Create tx failed"))] {
+            let id = server.reserve_reviewed(&send).unwrap();
+            let out = err_response(&server.finish_spend(id, failure).unwrap_err());
+            assert!(!out.contains(BROADCAST_UNCERTAIN), "{out}");
+            assert_eq!(zipher_engine::audit::daily_spent(&server.data_dir).unwrap(), 0);
+        }
+        // Handed to a server: the txid is kept and it can never be paid again,
+        // even if the shop still calls the invoice payable.
+        let id = server.reserve_reviewed(&send).unwrap();
+        let out = err_response(&server.finish_spend(id, outcome(BroadcastStatus::Unreachable, true)).unwrap_err());
+        assert!(out.contains(r#""error_code": "BROADCAST_UNCERTAIN""#), "{out}");
+        assert!(out.contains("abc123") && !out.contains("lwd.example"), "{out}");
+        assert_eq!(zipher_engine::audit::daily_spent(&server.data_dir).unwrap(), 710_006);
         assert!(refused(&send).contains(PAYMENT_ALREADY_ATTEMPTED));
         let again = server.pay_invoice(Parameters(PayInvoiceParams {
             invoice: format!("https://cipherpay.app/en/pay/{ID}"), priority: false, context_id: None,
         })).await;
-        assert!(again.contains(PAYMENT_ALREADY_ATTEMPTED), "{again}");
+        assert!(again.contains(PAYMENT_ALREADY_ATTEMPTED) && again.contains("abc123"), "{again}");
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -2237,7 +2236,7 @@ mod security_tests {
         let dir = std::env::temp_dir().join(format!("zipher-mcp-test-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let held = ReviewedSend {
-            id: "p".into(), address: address.clone(), amount: 1_000, fee: 10_000, context_id: None, approval: None, approval_verified: false,
+            id: "p".into(), address: address.clone(), amount: 1_000, fee: 10_000, context_id: None, approval: None,
             invoice: Some(zipher_engine::cipherpay::InvoicePayment {
                 invoice_id: ID.into(), address: address.clone(), amount_zatoshis: 1_000,
                 memo: "CP-AB12CD34".into(), platform_fee_not_sent_zatoshis: 0,
@@ -2281,7 +2280,7 @@ mod security_tests {
             seed_source: Arc::new(SeedSource::None),
             reviewed_send: Arc::new(tokio::sync::Mutex::new(Some(ReviewedSend {
                 id: "proposal-b".into(), address: "b".into(), amount: 10, fee: 1, context_id: None, approval: None,
-                approval_verified: false, invoice: None,
+                invoice: None,
             }))),
         };
         let result = server.confirm_send(Parameters(ConfirmSendParams {
@@ -2324,7 +2323,7 @@ mod security_tests {
             seed_source: Arc::new(SeedSource::None),
             reviewed_send: Arc::new(tokio::sync::Mutex::new(Some(ReviewedSend {
                 id: "p".into(), address: "u1merchant".into(), amount: req.amount, fee: 10_000,
-                context_id: None, approval: Some(req), approval_verified: false, invoice: None,
+                context_id: None, approval: Some(req), invoice: None,
             }))),
         };
         let confirm = |s: &ZipherMcpServer| {
@@ -2353,10 +2352,10 @@ mod security_tests {
         assert!(s2.reviewed_send.lock().await.is_none());
 
         // Approved, but the shop cannot be reached: the relay gives the decision
-        // out only once, so the approval must survive until the retry.
+        // out only once, so it must not have been collected yet.
         let _env = CIPHERPAY_ENV.lock().await;
         const ID: &str = "0f8fad5b-d9cb-469f-a165-70867728950e";
-        std::env::set_var("CIPHERPAY_URL", canned_http(vec![(503, "{}".into()), (404, "{}".into())]));
+        std::env::set_var("CIPHERPAY_URL", canned_http(vec![(503, "{}".into())]));
         let s3 = server(ask(300_000_000).await.unwrap());
         s3.reviewed_send.lock().await.as_mut().unwrap().invoice = Some(zipher_engine::cipherpay::InvoicePayment {
             invoice_id: ID.into(), address: "u1merchant".into(), amount_zatoshis: 300_000_000,
@@ -2365,8 +2364,9 @@ mod security_tests {
         let open = zipher_engine::hitl::phone_fetch_requests(&phone, &keys, &route).await.unwrap().remove(0);
         zipher_engine::hitl::phone_submit_decision(&phone, &keys, &open, true, &route).await.unwrap();
         assert!(confirm(&s3).await.contains(NETWORK_TIMEOUT));
-        let retried = confirm(&s3).await;
-        assert!(retried.contains("invoice not found"), "retry must get past the approval: {retried}");
+        let request = s3.reviewed_send.lock().await.as_ref().unwrap().approval.clone().unwrap();
+        assert_eq!(zipher_engine::hitl::check_approval(&data_dir, &request).await.unwrap(),
+            zipher_engine::hitl::ApprovalOutcome::Approved, "the decision must still be waiting");
         std::env::remove_var("CIPHERPAY_URL");
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -2394,7 +2394,7 @@ mod security_tests {
             seed_source: Arc::new(SeedSource::None),
             reviewed_send: Arc::new(tokio::sync::Mutex::new(Some(ReviewedSend {
                 id: "preserved-proposal".into(), address: "fixture".into(), amount: 1, fee: 1, context_id: None, approval: None,
-                approval_verified: false, invoice: None,
+                invoice: None,
             }))),
         };
         let response = server.session_open(Parameters(SessionOpenParams {
