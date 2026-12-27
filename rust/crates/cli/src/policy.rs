@@ -1,9 +1,10 @@
 use anyhow::Result;
 
+use crate::wallet::checked_wallet_policy;
 use crate::{ensure_data_dir, print_ok, Config};
 
 pub async fn cmd_policy_show(cfg: &Config) -> Result<()> {
-    let policy = zipher_engine::policy::load_policy(&cfg.data_dir);
+    let policy = checked_wallet_policy(&cfg.data_dir)?;
 
     print_ok(&policy, cfg.human, |p| {
         println!("Spending Policy:");
@@ -26,7 +27,7 @@ pub async fn cmd_policy_show(cfg: &Config) -> Result<()> {
 
 pub async fn cmd_policy_set(cfg: &Config, field: String, value: String) -> Result<()> {
     ensure_data_dir(&cfg.data_dir)?;
-    let mut policy = zipher_engine::policy::load_policy(&cfg.data_dir);
+    let mut policy = checked_wallet_policy(&cfg.data_dir)?;
 
     match field.as_str() {
         "max_per_tx" => policy.max_per_tx = value.parse()?,
@@ -47,7 +48,7 @@ pub async fn cmd_policy_set(cfg: &Config, field: String, value: String) -> Resul
 
 pub async fn cmd_policy_add_allowlist(cfg: &Config, address: String) -> Result<()> {
     ensure_data_dir(&cfg.data_dir)?;
-    let mut policy = zipher_engine::policy::load_policy(&cfg.data_dir);
+    let mut policy = checked_wallet_policy(&cfg.data_dir)?;
 
     if !policy.allowlist.contains(&address) {
         policy.allowlist.push(address.clone());
@@ -62,7 +63,7 @@ pub async fn cmd_policy_add_allowlist(cfg: &Config, address: String) -> Result<(
 
 pub async fn cmd_policy_remove_allowlist(cfg: &Config, address: String) -> Result<()> {
     ensure_data_dir(&cfg.data_dir)?;
-    let mut policy = zipher_engine::policy::load_policy(&cfg.data_dir);
+    let mut policy = checked_wallet_policy(&cfg.data_dir)?;
 
     policy.allowlist.retain(|a| a != &address);
     zipher_engine::policy::save_policy(&cfg.data_dir, &policy)?;

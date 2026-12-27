@@ -1288,10 +1288,10 @@ impl ZipherMcpServer {
                         "amount_human": format!("{:.6}", amount_human),
                         "pay_to": evm_info.pay_to,
                         "action_required": format!(
-                            "This API requires {} {} on {}. Use swap_execute to convert ZEC → {} on {}, \
-                             then use the CLI 'pay_url' command which handles cross-chain x402 automatically.",
-                            amount_human, evm_info.asset_symbol, evm_info.chain.name,
-                            evm_info.asset_symbol, evm_info.chain.near_intents_blockchain
+                            "This API requires {} {} on {}, which this tool does not pay. \
+                             The operator can run `zipher-cli pay <url>`: it checks the price against \
+                             the spending limits in ZEC and swaps ZEC if needed. Do not swap first.",
+                            amount_human, evm_info.asset_symbol, evm_info.chain.name
                         ),
                     }));
                 }

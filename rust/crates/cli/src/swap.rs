@@ -2,6 +2,7 @@ use anyhow::Result;
 use serde::Serialize;
 
 use crate::helpers::*;
+use crate::spend::{require_policy, Spend};
 use crate::{print_ok, Config};
 
 pub async fn cmd_swap_tokens(cfg: &Config) -> Result<()> {
@@ -125,6 +126,7 @@ pub async fn cmd_swap_execute(
     slippage: u32,
     context_id: Option<String>,
 ) -> Result<()> {
+    require_policy(cfg)?;
     ensure_sapling_params(&cfg.data_dir).await?;
     sync_if_needed(cfg).await?;
 
@@ -161,81 +163,17 @@ pub async fn cmd_swap_execute(
         );
     }
 
-    let policy = zipher_engine::policy::load_policy(&cfg.data_dir);
-    let daily_spent = zipher_engine::audit::daily_spent(&cfg.data_dir).unwrap_or(0);
-    if let Err(violation) = zipher_engine::policy::check_proposal(
-        &policy,
-        &quote.deposit_address,
+    let receipt = Spend {
+        action: "swap_execute",
+        to: &quote.deposit_address,
+        payee: &quote.deposit_address,
         amount,
-        &context_id,
-        daily_spent,
-    ) {
-        zipher_engine::audit::log_event(
-            &cfg.data_dir,
-            "swap_execute",
-            Some(&quote.deposit_address),
-            Some(amount),
-            None,
-            context_id.as_deref(),
-            None,
-            Some(&violation.to_string()),
-        )
-        .ok();
-        return Err(anyhow::anyhow!("{}", violation));
+        memo: None,
+        context_id: &context_id,
     }
-    if let Err(violation) = zipher_engine::policy::check_rate_limit(&policy) {
-        zipher_engine::audit::log_event(
-            &cfg.data_dir,
-            "swap_execute",
-            Some(&quote.deposit_address),
-            Some(amount),
-            None,
-            context_id.as_deref(),
-            None,
-            Some(&violation.to_string()),
-        )
-        .ok();
-        return Err(anyhow::anyhow!("{}", violation));
-    }
-
-    let (send_amount, fee, _) =
-        zipher_engine::send::propose_send(&quote.deposit_address, amount, None, false, false).await?;
-
-    let seed = read_seed(&cfg.data_dir)?;
-    quote.validate_for_funding(send_amount)?;
-    let txid = match zipher_engine::send::confirm_send(&seed).await {
-        Ok(txid) => {
-            zipher_engine::policy::record_confirm();
-            zipher_engine::audit::log_event(
-                &cfg.data_dir,
-                "swap_execute",
-                Some(&quote.deposit_address),
-                Some(send_amount),
-                Some(fee),
-                context_id.as_deref(),
-                Some(&txid),
-                None,
-            )
-            .ok();
-            txid
-        }
-        Err(e) => {
-            zipher_engine::audit::log_event(
-                &cfg.data_dir,
-                "swap_execute",
-                Some(&quote.deposit_address),
-                Some(send_amount),
-                Some(fee),
-                context_id.as_deref(),
-                None,
-                Some(&format!("{:#}", e)),
-            )
-            .ok();
-            return Err(e);
-        }
-    };
-
-    delete_pending(&cfg.data_dir);
+    .send(cfg, |send_amount| quote.validate_for_funding(send_amount))
+    .await?;
+    let (txid, fee) = (receipt.txid, receipt.fee);
 
     if let Err(e) = zipher_engine::swap::submit_deposit(&txid, &quote.deposit_address).await {
         if cfg.human {

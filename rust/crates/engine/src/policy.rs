@@ -227,17 +227,6 @@ fn policy_path(data_dir: &str) -> PathBuf {
     Path::new(data_dir).join("policy.toml")
 }
 
-pub fn load_policy(data_dir: &str) -> SpendingPolicy {
-    let path = policy_path(data_dir);
-    if !path.exists() {
-        return SpendingPolicy::default();
-    }
-    match std::fs::read_to_string(&path) {
-        Ok(contents) => toml::from_str(&contents).unwrap_or_default(),
-        Err(_) => SpendingPolicy::default(),
-    }
-}
-
 /// Signing must distinguish an absent policy from an unreadable/corrupt one.
 pub fn load_policy_checked(data_dir: &str) -> Result<SpendingPolicy> {
     match std::fs::read_to_string(policy_path(data_dir)) {
@@ -257,6 +246,11 @@ pub fn save_policy(data_dir: &str, policy: &SpendingPolicy) -> Result<()> {
 // ---------------------------------------------------------------------------
 // Policy enforcement
 // ---------------------------------------------------------------------------
+
+/// EVM addresses are the same in any letter case; every other address must match exactly.
+fn same_address(a: &str, b: &str) -> bool {
+    a == b || (a.starts_with("0x") && a.eq_ignore_ascii_case(b))
+}
 
 /// Check a proposed send against policy. Returns Ok(()) or the violation.
 pub fn check_proposal(
@@ -289,7 +283,7 @@ pub fn check_proposal(
         });
     }
 
-    if !policy.allowlist.is_empty() && !policy.allowlist.iter().any(|a| a == address) {
+    if !policy.allowlist.is_empty() && !policy.allowlist.iter().any(|a| same_address(a, address)) {
         return Err(PolicyViolation::AddressNotAllowed {
             address: address.to_string(),
         });

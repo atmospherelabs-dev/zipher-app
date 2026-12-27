@@ -8854,6 +8854,7 @@ dependencies = [
  "tower-http",
  "tracing",
  "tracing-subscriber",
+ "zakura-address",
  "zakura-protocol",
  "zeroize",
  "zipher-engine",
