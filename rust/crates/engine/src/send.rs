@@ -162,6 +162,18 @@ async fn store_pending_send(proposal: ProposalType, fee_snapshot: FeeSnapshot) -
     )
 }
 
+/// Keep the pending review signable while the owner decides on their phone.
+pub fn hold_pending_review(lifetime: std::time::Duration) -> Result<()> {
+    PENDING_SEND
+        .lock()
+        .map_err(|_| anyhow::anyhow!("Pending proposal unavailable"))?
+        .as_mut()
+        .ok_or_else(|| anyhow::anyhow!("No pending proposal — review a payment first"))?
+        .fee_snapshot
+        .hold_for(lifetime);
+    Ok(())
+}
+
 /// Validate a review before an interface reserves its spending budget. This
 /// makes no keys, signatures or wallet writes, and never consumes the proposal.
 pub async fn preflight_confirm_send() -> Result<()> {
@@ -666,6 +678,14 @@ pub async fn confirm_send(seed_phrase: &SecretString) -> Result<String> {
             .detail
             .unwrap_or_else(|| "Broadcast failed".to_string()))),
     }
+}
+
+/// Step 2 for agents. Like [`confirm_send`], the transaction is not saved for
+/// later resubmission: a late delivery could reach an invoice after it expired.
+/// Unlike it, an unconfirmed broadcast still reports the txid. An error means
+/// nothing was broadcast.
+pub async fn confirm_send_outcome(seed_phrase: &SecretString) -> Result<SendOutcome> {
+    build_and_broadcast(seed_phrase, false).await
 }
 
 /// Step 2 for interactive wallets. An error means nothing was created. Once the

@@ -16,6 +16,15 @@ fn client() -> reqwest::Client {
     reqwest::Client::new()
 }
 
+/// For public invoice reads: bounded, and never follows a redirect elsewhere.
+fn public_client() -> Result<reqwest::Client> {
+    reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(std::time::Duration::from_secs(15))
+        .build()
+        .map_err(|e| anyhow!("HTTP client: {e}"))
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 pub struct InvoiceCreated {
     pub invoice_id: String,
@@ -72,6 +81,9 @@ pub struct InvoiceStatus {
     pub price_eur: f64,
     pub payment_address: String,
     pub received_zec: Option<f64>,
+    /// Exact amounts. Prefer these to the ZEC floats.
+    pub price_zatoshis: Option<i64>,
+    pub received_zatoshis: Option<i64>,
     pub detected_txid: Option<String>,
     pub expires_at: String,
     pub created_at: String,
@@ -79,11 +91,12 @@ pub struct InvoiceStatus {
     pub memo_code: String,
 }
 
-/// Get invoice status from CipherPay.
-pub async fn check_invoice(invoice_id: &str) -> Result<InvoiceStatus> {
+/// Get invoice status from CipherPay. Takes the same references as paying does.
+pub async fn check_invoice(invoice: &str) -> Result<InvoiceStatus> {
+    let invoice_id = invoice_id_from_ref(invoice)?;
     let base = resolve_url();
 
-    let resp = client()
+    let resp = public_client()?
         .get(format!("{base}/api/invoices/{invoice_id}"))
         .send()
         .await
@@ -95,10 +108,11 @@ pub async fn check_invoice(invoice_id: &str) -> Result<InvoiceStatus> {
         return Err(anyhow!("Invoice check failed ({}): {}", status, body));
     }
 
-    let invoice: InvoiceStatus = resp
+    let mut invoice: InvoiceStatus = resp
         .json()
         .await
         .map_err(|e| anyhow!("Failed to parse invoice: {e}"))?;
+    invoice.product_name = invoice.product_name.as_deref().map(merchant_text);
 
     Ok(invoice)
 }
@@ -253,9 +267,14 @@ pub fn invoice_payment(
     }
     if !req.payable {
         return Err(anyhow!(
-            "INVALID_PROPOSAL: invoice is not payable ({}, status {})",
+            "INVALID_PROPOSAL: invoice is not payable ({}, status {}){}",
             req.not_payable_reason.as_deref().unwrap_or("unknown reason"),
-            req.status
+            req.status,
+            match req.not_payable_reason.as_deref() {
+                Some("already_paid") => ". It is already paid.",
+                Some("payment_in_progress") => ". A payment is already arriving; do not pay again.",
+                _ => ". Ask the shop for a new checkout; do not pay this one another way.",
+            }
         ));
     }
     let mut invoice_output = None;
@@ -282,9 +301,14 @@ pub fn invoice_payment(
     if !is_memo_code(&out.memo) {
         return Err(anyhow!("INVALID_PROPOSAL: unexpected invoice memo"));
     }
-    out.address
+    // CipherPay credits only Orchard and Ironwood outputs. Anything else would be
+    // lost to the shop, and a transparent address would also expose the payment.
+    let address = out.address
         .parse::<zcash_address::ZcashAddress>()
         .map_err(|_| anyhow!("INVALID_PROPOSAL: invalid invoice address"))?;
+    if !address.can_receive_as(zcash_protocol::PoolType::ORCHARD) {
+        return Err(anyhow!("INVALID_PROPOSAL: invoice address cannot receive a shielded Orchard payment"));
+    }
     Ok(InvoicePayment {
         invoice_id: req.invoice_id.to_ascii_lowercase(),
         address: out.address.clone(),
@@ -294,18 +318,25 @@ pub fn invoice_payment(
     })
 }
 
+/// Text written by the merchant, made safe to show: one line, no control or
+/// invisible characters, capped. It is still untrusted and never instructions.
+pub fn merchant_text(text: &str) -> String {
+    text.chars()
+        .map(|c| if c.is_whitespace() { ' ' } else { c })
+        .filter(|c| !zipher_hitl_protocol::misleading_char(*c))
+        .take(120)
+        .collect::<String>()
+        .trim()
+        .to_string()
+}
+
 /// Fetch an invoice's payment request from the configured CipherPay API.
 pub async fn fetch_payment_request(invoice_id: &str) -> Result<PaymentRequest> {
     if !is_invoice_id(invoice_id) {
         return Err(anyhow!("INVALID_PROPOSAL: invalid invoice ID"));
     }
     let base = resolve_url();
-    let http = reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(std::time::Duration::from_secs(15))
-        .build()
-        .map_err(|e| anyhow!("HTTP client: {e}"))?;
-    let resp = http
+    let resp = public_client()?
         .get(format!("{}/api/invoices/{invoice_id}/payment-request", base.trim_end_matches('/')))
         .send()
         .await
@@ -317,12 +348,17 @@ pub async fn fetch_payment_request(invoice_id: &str) -> Result<PaymentRequest> {
     if !status.is_success() {
         return Err(anyhow!("Payment request fetch failed ({status})"));
     }
-    let bytes = resp
-        .bytes()
+    let mut resp = resp;
+    let mut bytes = Vec::new();
+    while let Some(chunk) = resp
+        .chunk()
         .await
-        .map_err(|e| anyhow!("Payment request fetch failed (connection): {e}"))?;
-    if bytes.len() > 64 * 1024 {
-        return Err(anyhow!("INVALID_PROPOSAL: payment request too large"));
+        .map_err(|e| anyhow!("Payment request fetch failed (connection): {e}"))?
+    {
+        if bytes.len() + chunk.len() > 64 * 1024 {
+            return Err(anyhow!("INVALID_PROPOSAL: payment request too large"));
+        }
+        bytes.extend_from_slice(&chunk);
     }
     serde_json::from_slice(&bytes).map_err(|e| anyhow!("INVALID_PROPOSAL: malformed payment request: {e}"))
 }
@@ -333,8 +369,8 @@ mod invoice_payment_tests {
 
     const ID: &str = "0f8fad5b-d9cb-469f-a165-70867728950e";
     fn addr() -> String {
-        // Well-formed encoding; key validity and network are checked at proposal time.
-        <zcash_address::ZcashAddress as zcash_address::ToAddress>::from_sapling(zcash_protocol::consensus::NetworkType::Main, [7u8; 43]).encode()
+        // Public test address with an Orchard receiver, as CipherPay issues them.
+        "u1u4zdvtcrjt4cnffw3shrx440754g0mhr4a7fenck686tfr6rdqy9wu5v39ydpgm4ut37qnlh9kpw9fsp8wcwyu2y2r5stjhj0qwfnmrq".into()
     }
 
     fn request() -> PaymentRequest {
@@ -349,6 +385,12 @@ mod invoice_payment_tests {
             ],
             "checkout_url": format!("https://cipherpay.app/pay/{ID}"),
         })).unwrap()
+    }
+
+    #[test]
+    fn merchant_text_is_one_plain_capped_line() {
+        assert_eq!(merchant_text(" Ice\ncream\u{202E}\u{200B} \u{7}5kg "), "Ice cream 5kg");
+        assert_eq!(merchant_text(&"é".repeat(500)).chars().count(), 120);
     }
 
     #[test]
@@ -380,6 +422,10 @@ mod invoice_payment_tests {
             (Box::new(|r| r.outputs[0].memo = "hello".into()), "memo"),
             (Box::new(|r| r.outputs[0].amount_zatoshis = 0), "zero"),
             (Box::new(|r| r.outputs[0].address = "not-an-address".into()), "address"),
+            (Box::new(|r| r.outputs[0].address = <zcash_address::ZcashAddress as zcash_address::ToAddress>::from_sapling(
+                zcash_protocol::consensus::NetworkType::Main, [7u8; 43]).encode()), "cannot receive"),
+            (Box::new(|r| r.outputs[0].address = <zcash_address::ZcashAddress as zcash_address::ToAddress>::from_transparent_p2pkh(
+                zcash_protocol::consensus::NetworkType::Main, [7u8; 20]).encode()), "cannot receive"),
             (Box::new(|r| r.outputs[1].required = true), "unsupported"),
             (Box::new(|r| { let o = r.outputs[0].clone(); r.outputs.push(o); }), "unsupported"),
             (Box::new(|r| r.outputs.remove(0).memo.clear()), "no invoice output"),
