@@ -132,8 +132,13 @@ class WalletActivityRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tx = transaction;
-    final internal =
-        ['shield', 'shielding', 'send-to-self', 'migration'].contains(tx.kind);
+    final internal = [
+      'shield',
+      'shielding',
+      'send-to-self',
+      'migration',
+      'combine'
+    ].contains(tx.kind);
     final received = tx.value > 0 && !internal;
     final pending = tx.height == 0 && !tx.expiredUnmined;
     // Expired before it was mined: it never reached the chain, and the funds
@@ -145,21 +150,23 @@ class WalletActivityRow extends StatelessWidget {
         (tx.value.abs() * 1e8).round() == (tx.fee! * 1e8).round();
     final title = tx.kind == 'migration'
         ? 'Pool transfer'
-        : internal
-            ? 'Shielded'
-            : feeOnly
-                ? 'Transaction'
-                : received
-                    ? failed
-                        ? 'Not received'
-                        : pending
-                            ? 'Incoming'
-                            : 'Received'
-                    : failed
-                        ? 'Not sent'
-                        : pending
-                            ? 'Sending'
-                            : 'Sent';
+        : tx.kind == 'combine'
+            ? 'Notes combined'
+            : internal
+                ? 'Shielded'
+                : feeOnly
+                    ? 'Transaction'
+                    : received
+                        ? failed
+                            ? 'Not received'
+                            : pending
+                                ? 'Incoming'
+                                : 'Received'
+                        : failed
+                            ? 'Not sent'
+                            : pending
+                                ? 'Sending'
+                                : 'Sent';
     final status = failed
         ? 'Failed'
         : pending

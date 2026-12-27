@@ -932,60 +932,69 @@ pub async fn cmd_shield(cfg: &Config) -> Result<()> {
 }
 
 pub async fn cmd_consolidate(cfg: &Config) -> Result<()> {
+    use zipher_engine::send::BroadcastStatus;
+
     ensure_sapling_params(&cfg.data_dir).await?;
     force_sync(cfg).await?;
     auto_open(cfg).await?;
 
-    let addresses = zipher_engine::query::get_addresses().await?;
-    let own_addr = addresses
-        .first()
-        .map(|a| a.address.clone())
-        .ok_or_else(|| anyhow::anyhow!("No address found — wallet may not be initialized"))?;
-
-    if cfg.human {
-        eprintln!("Consolidating shielded notes (send-to-self)...");
-        eprintln!(
-            "  Destination: {}...{}",
-            &own_addr[..12],
-            &own_addr[own_addr.len() - 8..]
-        );
-    }
-
-    let (send_amount, fee, _) =
-        zipher_engine::send::propose_send(&own_addr, 0, None, true, false).await?;
-
-    if cfg.human {
-        eprintln!(
-            "  Amount: {:.8} ZEC (max minus fee)",
-            send_amount as f64 / 1e8
-        );
-        eprintln!("  Fee:    {} zat", fee);
-    }
-
-    let seed = read_seed(&cfg.data_dir)?;
-    let txid = zipher_engine::send::confirm_send(&seed).await?;
-
-    #[derive(Serialize)]
+    #[derive(Serialize, Default)]
     struct ConsolidateResult {
-        txid: String,
-        amount: u64,
+        txids: Vec<String>,
+        notes_before: u32,
+        notes_after: u32,
         fee: u64,
     }
 
-    print_ok(
-        ConsolidateResult {
-            txid: txid.clone(),
-            amount: send_amount,
-            fee,
-        },
-        cfg.human,
-        |r| {
-            println!("Notes consolidated successfully.");
-            println!("  txid:   {}", r.txid);
-            println!("  Amount: {:.8} ZEC", r.amount as f64 / 1e8);
-            println!("  Fee:    {} zat", r.fee);
-        },
-    );
+    let plan = zipher_engine::combine::combine_plan().await?;
+    let mut result = ConsolidateResult {
+        notes_before: plan.notes,
+        notes_after: plan.notes,
+        ..Default::default()
+    };
+    if cfg.human {
+        eprintln!(
+            "Combining {} of {} notes in {} transaction(s), fee {} zat...",
+            plan.merged_notes, plan.notes, plan.merges, plan.total_fee
+        );
+    }
+
+    if plan.merges > 0 {
+        let seed = read_seed(&cfg.data_dir)?;
+        for _ in 0..plan.merges {
+            let Some(merge) =
+                zipher_engine::combine::propose_combine(plan.total_fee - result.fee).await?
+            else {
+                break;
+            };
+            let outcome = zipher_engine::send::confirm_send_detailed(&seed).await?;
+            anyhow::ensure!(
+                outcome.status == BroadcastStatus::Accepted,
+                "Transaction {} was not accepted: {}. Already sent: {:?}",
+                outcome.txid,
+                outcome.detail.unwrap_or_default(),
+                result.txids
+            );
+            result.txids.push(outcome.txid);
+            result.fee += merge.fee;
+            result.notes_after -= merge.notes - 1;
+        }
+    }
+
+    print_ok(result, cfg.human, |r| {
+        if r.txids.is_empty() {
+            println!("Nothing to combine ({} notes).", r.notes_before);
+            return;
+        }
+        println!(
+            "Notes: {} -> {} once confirmed",
+            r.notes_before, r.notes_after
+        );
+        println!("Fee:   {} zat", r.fee);
+        for txid in &r.txids {
+            println!("  txid: {txid}");
+        }
+    });
 
     zipher_engine::wallet::close().await;
     Ok(())

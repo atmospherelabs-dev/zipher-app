@@ -17,6 +17,7 @@ import '../../store2.dart';
 import '../../zipher_theme.dart';
 import '../scan.dart';
 import '../utils.dart';
+import 'combine_notes.dart';
 
 class SendContext {
   final String address;
@@ -79,6 +80,7 @@ class _QuickSendState extends State<QuickSendPage> with WithLoadingAnimation {
   bool _deductFee = false;
   String _memoText = '';
   bool _balanceVisible = true;
+  int _noteCount = 0;
   int get _spendable => aa.poolBalances.shielded;
   int get _pendingShielded {
     final pending = aa.poolBalances.totalShielded - aa.poolBalances.shielded;
@@ -96,6 +98,24 @@ class _QuickSendState extends State<QuickSendPage> with WithLoadingAnimation {
     _memoText = appSettings.memo;
     if (_memoText.isNotEmpty) _memoController.text = _memoText;
     _didUpdateSendContext(widget.sendContext);
+    _loadNoteCount();
+  }
+
+  /// Only decides whether to suggest combining, so a failure stays silent.
+  Future<void> _loadNoteCount() async {
+    try {
+      final wallet = WalletService.instance;
+      // Shared wallets sign with co-signers, which combining does not support.
+      final count = await wallet.isActiveFrostWallet()
+          ? 0
+          : await wallet.spendableNoteCount();
+      if (mounted) setState(() => _noteCount = count);
+    } catch (_) {}
+  }
+
+  Future<void> _combineNotes() async {
+    await showCombineNotes(context);
+    await _loadNoteCount();
   }
 
   @override
@@ -149,6 +169,11 @@ class _QuickSendState extends State<QuickSendPage> with WithLoadingAnimation {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         _buildBalanceHero(),
+                        if (_noteCount > combineNotesPromptAt) ...[
+                          const Gap(20),
+                          CombineNotesPrompt(
+                              notes: _noteCount, onPressed: _combineNotes),
+                        ],
                         const Gap(28),
                         _buildAmount(),
                         const Gap(20),
@@ -581,6 +606,7 @@ class _QuickSendState extends State<QuickSendPage> with WithLoadingAnimation {
           isTransparent: isTransparent,
           memo: memo,
           onConfirmed: _executeConfirmedSend,
+          onCombine: _combineNotes,
         ),
       ),
     );
@@ -653,6 +679,7 @@ class _ConfirmSendSheet extends StatefulWidget {
   final String? memo;
   final Future<void> Function(
       ({int revision, String walletId, bool testnet}) review) onConfirmed;
+  final VoidCallback onCombine;
 
   const _ConfirmSendSheet({
     required this.address,
@@ -662,6 +689,7 @@ class _ConfirmSendSheet extends StatefulWidget {
     required this.isTransparent,
     required this.memo,
     required this.onConfirmed,
+    required this.onCombine,
   });
 
   @override
@@ -690,6 +718,7 @@ class _ConfirmSendSheetState extends State<_ConfirmSendSheet> {
       return 'Wallet is still syncing. Please wait for sync to complete before sending.';
     }
     final first = s.split('\n').first.split('Stack backtrace').first.trim();
+    if (isTooManyNotesError(first)) return first;
     if (first.length > 150) return '${first.substring(0, 150)}…';
     return first;
   }
@@ -834,6 +863,17 @@ class _ConfirmSendSheetState extends State<_ConfirmSendSheet> {
               ),
             ),
             const Gap(20),
+            if (isTooManyNotesError(_error!)) ...[
+              ZipherButton(
+                label: 'Combine notes',
+                icon: Icons.call_merge_rounded,
+                onPressed: () {
+                  Navigator.of(context).pop();
+                  widget.onCombine();
+                },
+              ),
+              const Gap(8),
+            ],
             ZipherButton(
               label: 'Go back',
               kind: ZipherButtonKind.secondary,

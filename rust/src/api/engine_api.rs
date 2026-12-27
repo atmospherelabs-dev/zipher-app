@@ -925,6 +925,48 @@ pub fn engine_frost_relay_decrypt(
     )
 }
 
+/// Spendable Ironwood notes. Reads the wallet only, never the network.
+pub async fn engine_spendable_note_count() -> Result<u32> {
+    engine::combine::spendable_note_count().await
+}
+
+/// What combining notes would do now. `total_fee` covers every merge.
+pub struct EngineCombinePlan {
+    pub notes: u32,
+    pub merges: u32,
+    pub notes_after: u32,
+    pub total_fee: u64,
+}
+
+pub async fn engine_combine_plan() -> Result<EngineCombinePlan> {
+    let plan = engine::combine::combine_plan().await?;
+    Ok(EngineCombinePlan {
+        notes: plan.notes,
+        merges: plan.merges,
+        notes_after: plan.notes_after(),
+        total_fee: plan.total_fee,
+    })
+}
+
+/// One merge, left pending for [`engine_confirm_send_detailed`].
+pub struct EngineCombineProposal {
+    pub notes: u32,
+    pub amount: u64,
+    pub fee: u64,
+}
+
+/// Review the next merge, paying at most `max_fee`: what is left of the total
+/// the user approved. `None` when nothing is left to combine for that.
+pub async fn engine_propose_combine(max_fee: u64) -> Result<Option<EngineCombineProposal>> {
+    Ok(engine::combine::propose_combine(max_fee)
+        .await?
+        .map(|merge| EngineCombineProposal {
+            notes: merge.notes,
+            amount: merge.amount,
+            fee: merge.fee,
+        }))
+}
+
 /// Step 2: Confirm and broadcast the previously proposed transaction.
 pub async fn engine_confirm_send(seed_phrase: String) -> Result<String> {
     use secrecy::SecretString;

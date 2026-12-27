@@ -385,6 +385,18 @@ Future<String> engineFrostRelayDecrypt(
         senderPublicKeyHex: senderPublicKeyHex,
         encryptedHex: encryptedHex);
 
+/// Spendable Ironwood notes. Reads the wallet only, never the network.
+Future<int> engineSpendableNoteCount() =>
+    RustLib.instance.api.crateApiEngineApiEngineSpendableNoteCount();
+
+Future<EngineCombinePlan> engineCombinePlan() =>
+    RustLib.instance.api.crateApiEngineApiEngineCombinePlan();
+
+/// Review the next merge, paying at most `max_fee`: what is left of the total
+/// the user approved. `None` when nothing is left to combine for that.
+Future<EngineCombineProposal?> engineProposeCombine({required BigInt maxFee}) =>
+    RustLib.instance.api.crateApiEngineApiEngineProposeCombine(maxFee: maxFee);
+
 /// Step 2: Confirm and broadcast the previously proposed transaction.
 Future<String> engineConfirmSend({required String seedPhrase}) =>
     RustLib.instance.api
@@ -1076,6 +1088,63 @@ enum EngineBroadcastStatus {
   /// A node examined it and refused it.
   rejected,
   ;
+}
+
+/// What combining notes would do now. `total_fee` covers every merge.
+class EngineCombinePlan {
+  final int notes;
+  final int merges;
+  final int notesAfter;
+  final BigInt totalFee;
+
+  const EngineCombinePlan({
+    required this.notes,
+    required this.merges,
+    required this.notesAfter,
+    required this.totalFee,
+  });
+
+  @override
+  int get hashCode =>
+      notes.hashCode ^
+      merges.hashCode ^
+      notesAfter.hashCode ^
+      totalFee.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is EngineCombinePlan &&
+          runtimeType == other.runtimeType &&
+          notes == other.notes &&
+          merges == other.merges &&
+          notesAfter == other.notesAfter &&
+          totalFee == other.totalFee;
+}
+
+/// One merge, left pending for [`engine_confirm_send_detailed`].
+class EngineCombineProposal {
+  final int notes;
+  final BigInt amount;
+  final BigInt fee;
+
+  const EngineCombineProposal({
+    required this.notes,
+    required this.amount,
+    required this.fee,
+  });
+
+  @override
+  int get hashCode => notes.hashCode ^ amount.hashCode ^ fee.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is EngineCombineProposal &&
+          runtimeType == other.runtimeType &&
+          notes == other.notes &&
+          amount == other.amount &&
+          fee == other.fee;
 }
 
 class EngineDelegationResult {

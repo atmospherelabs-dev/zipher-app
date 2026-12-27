@@ -504,6 +504,9 @@ class _TxRowState extends State<_TxRow> {
     } else if (isShielding) {
       label = 'Shielded';
       swapStatusLabel = null;
+    } else if (tx.kind == 'combine') {
+      label = 'Notes combined';
+      swapStatusLabel = null;
     } else if (tx.kind == 'migration') {
       label = 'Migrated to Ironwood';
       swapStatusLabel = null;
@@ -1011,11 +1014,13 @@ class TransactionState extends State<TransactionPage> {
                     Text(
                       tx.kind == 'migration'
                           ? 'Migrated to Ironwood'
-                          : isSelfTransfer
-                              ? 'You Shielded'
-                              : isReceive
-                                  ? 'You Received'
-                                  : 'You Sent',
+                          : tx.kind == 'combine'
+                              ? 'Notes combined, fee paid'
+                              : isSelfTransfer
+                                  ? 'You Shielded'
+                                  : isReceive
+                                      ? 'You Received'
+                                      : 'You Sent',
                       style: TextStyle(
                         fontSize: 15,
                         fontWeight: FontWeight.w500,
