@@ -640,7 +640,31 @@ pub async fn auto_open(cfg: &Config) -> Result<()> {
             cfg.data_dir
         ));
     }
+    // Reopening resets the process's sync progress; keep the open wallet.
+    if zipher_engine::wallet::is_open_at(&cfg.data_dir).await {
+        return Ok(());
+    }
     zipher_engine::wallet::open(&cfg.data_dir, &cfg.server_url, cfg.network, None).await
+}
+
+/// The wallet's scanned height and the server's tip. `None` when the tip cannot
+/// be fetched: it must never be assumed to equal the scanned height.
+async fn wallet_heights(cfg: &Config) -> (u32, Option<u32>) {
+    let synced = zipher_engine::query::get_synced_height().await.unwrap_or(0);
+    let tip = zipher_engine::wallet::fetch_latest_height(&cfg.server_url)
+        .await
+        .ok()
+        .and_then(|height| u32::try_from(height).ok());
+    (synced, tip)
+}
+
+/// Every process starts, and every reopen resets, with empty sync progress.
+/// Record what is known so spend paths' `ensure_synced` sees the real state.
+/// Without a tip nothing is recorded, so spends stay refused.
+async fn record_progress(synced: u32, tip: Option<u32>) {
+    if let Some(tip) = tip {
+        zipher_engine::sync::set_progress(synced, tip).await;
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -650,14 +674,11 @@ pub async fn auto_open(cfg: &Config) -> Result<()> {
 pub async fn force_sync(cfg: &Config) -> Result<()> {
     auto_open(cfg).await?;
 
-    let synced = zipher_engine::query::get_synced_height().await.unwrap_or(0);
-    let latest = zipher_engine::wallet::fetch_latest_height(&cfg.server_url)
-        .await
-        .unwrap_or(synced as u64) as u32;
-
-    let blocks_behind = if latest > synced { latest - synced } else { 0 };
+    let (synced, tip) = wallet_heights(cfg).await;
+    let blocks_behind = tip.map_or(0, |tip| tip.saturating_sub(synced));
 
     if blocks_behind == 0 {
+        record_progress(synced, tip).await;
         return Ok(());
     }
 
@@ -681,28 +702,29 @@ pub async fn force_sync(cfg: &Config) -> Result<()> {
     zipher_engine::sync::stop().await;
     zipher_engine::wallet::close().await;
     auto_open(cfg).await?;
+    let (synced, tip) = wallet_heights(cfg).await;
+    record_progress(synced, tip).await;
     Ok(())
 }
 
-const STALE_BLOCK_THRESHOLD: u32 = 10;
+/// Sync whenever a spend would otherwise be refused for being behind.
+const STALE_BLOCK_THRESHOLD: u32 = zipher_engine::sync::SYNC_TOLERANCE_BLOCKS;
 
 pub async fn sync_if_needed(cfg: &Config) -> Result<()> {
     auto_open(cfg).await?;
 
-    let synced = zipher_engine::query::get_synced_height().await.unwrap_or(0);
-    let latest = zipher_engine::wallet::fetch_latest_height(&cfg.server_url)
-        .await
-        .unwrap_or(synced as u64) as u32;
-
-    let blocks_behind = if latest > synced { latest - synced } else { 0 };
+    let (synced, tip) = wallet_heights(cfg).await;
+    let blocks_behind = tip.map_or(0, |tip| tip.saturating_sub(synced));
 
     let has_unconfirmed = if blocks_behind <= STALE_BLOCK_THRESHOLD {
         let bal = zipher_engine::query::get_wallet_balance().await.ok();
         bal.map(|b| {
             b.unconfirmed_sapling > 0
                 || b.unconfirmed_orchard > 0
+                || b.unconfirmed_ironwood > 0
                 || b.unconfirmed_transparent > 0
                 || (b.total_orchard > b.orchard)
+                || (b.total_ironwood > b.ironwood)
                 || (b.total_sapling > b.sapling)
                 || (b.total_transparent > b.transparent)
         })
@@ -715,10 +737,7 @@ pub async fn sync_if_needed(cfg: &Config) -> Result<()> {
         blocks_behind > STALE_BLOCK_THRESHOLD || (blocks_behind > 0 && has_unconfirmed);
 
     if !needs_sync {
-        // Wallet DB is already at (or near) the chain tip, but the in-memory
-        // `SYNC_PROGRESS` hasn't been populated this process. Seed it so that
-        // `ensure_synced` (used by spend paths) doesn't fail with "synced: 0".
-        zipher_engine::sync::set_progress(synced, latest).await;
+        record_progress(synced, tip).await;
     }
 
     if needs_sync {
@@ -727,7 +746,9 @@ pub async fn sync_if_needed(cfg: &Config) -> Result<()> {
         } else {
             eprintln!(
                 "Wallet is {} blocks behind (at {}, tip {}). Syncing...",
-                blocks_behind, synced, latest
+                blocks_behind,
+                synced,
+                tip.unwrap_or(synced)
             );
         }
 
@@ -750,6 +771,8 @@ pub async fn sync_if_needed(cfg: &Config) -> Result<()> {
         zipher_engine::sync::stop().await;
         zipher_engine::wallet::close().await;
         auto_open(cfg).await?;
+        let (synced, tip) = wallet_heights(cfg).await;
+        record_progress(synced, tip).await;
     }
 
     Ok(())
