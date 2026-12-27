@@ -60,6 +60,8 @@ pub(crate) enum FeeSource {
 pub(crate) struct FeeSnapshot {
     context: FeeContext,
     fetched_at: Instant,
+    /// How long the reviewed fee may be signed for.
+    lifetime: Duration,
     marginal_fee: u64,
     target_height: u32,
     pub(crate) source: FeeSource,
@@ -100,6 +102,7 @@ impl FeeSnapshot {
         Ok(Self {
             context,
             fetched_at: Instant::now(),
+            lifetime: QUOTE_LIFETIME,
             marginal_fee,
             target_height,
             source,
@@ -114,6 +117,12 @@ impl FeeSnapshot {
             zip317::P2PKH_STANDARD_OUTPUT_SIZE,
         )
         .ok_or_else(|| anyhow::anyhow!("Invalid fee rule parameters"))
+    }
+
+    /// Keep this reviewed fee signable while the owner decides on their phone.
+    /// The fee itself does not change: the owner approves this exact amount.
+    pub(crate) fn hold_for(&mut self, lifetime: Duration) {
+        self.lifetime = self.lifetime.max(lifetime);
     }
 
     pub(crate) fn marginal_fee(&self) -> u64 {
@@ -228,7 +237,7 @@ impl FeeSnapshot {
         if self.context != *context {
             bail!("Wallet, network, server or privacy setting changed; review a new payment");
         }
-        if age > QUOTE_LIFETIME {
+        if age > self.lifetime {
             bail!("The reviewed network fee has expired; review a new payment");
         }
         Ok(())
@@ -406,6 +415,11 @@ mod tests {
         assert!(fee
             .validate_context(&context(), QUOTE_LIFETIME + Duration::from_secs(1))
             .is_err());
+        // Held for a phone approval: signable for that window, and no longer.
+        let mut held = fee.clone();
+        held.hold_for(Duration::from_secs(360));
+        assert!(held.validate_context(&context(), Duration::from_secs(300)).is_ok());
+        assert!(held.validate_context(&context(), Duration::from_secs(361)).is_err());
     }
 
     #[test]

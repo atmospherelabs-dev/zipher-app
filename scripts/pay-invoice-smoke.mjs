@@ -80,6 +80,7 @@ try {
   console.log('merchant:   ', p.invoice?.merchant, p.invoice?.merchant_origin ?? '');
   console.log('item:       ', p.invoice?.description);
   console.log('memo:       ', p.invoice?.memo);
+  console.log('to:         ', p.address);
   console.log('amount:     ', p.send_amount, 'zat =', zec(p.send_amount), 'ZEC');
   console.log('network fee:', p.fee, 'zat');
   console.log('total:      ', p.total, 'zat =', zec(p.total), 'ZEC');
@@ -119,6 +120,10 @@ try {
     }
     if (['confirmed', 'expired', 'underpaid', 'refunded', 'cancelled'].includes(r.status)) break;
     await sleep(10000);
+  }
+  if (last !== 'confirmed') {
+    console.error(`Not confirmed (last status: ${last || 'unknown'}). The payment ${sent.data.txid} was sent: check it, do not pay again.`);
+    process.exitCode = 1;
   }
 } catch (e) {
   console.error('error:', e.message);

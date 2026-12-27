@@ -54,6 +54,16 @@ fn open_audit_db(data_dir: &str) -> Result<Connection> {
              context_id TEXT, txid TEXT
          );",
     )?;
+    // Added later: what the spend pays for, so one invoice is paid once.
+    let has_reference: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('spend_reservations') WHERE name='reference')",
+        [], |r| r.get(0))?;
+    if !has_reference {
+        if let Err(e) = conn.execute("ALTER TABLE spend_reservations ADD COLUMN reference TEXT", []) {
+            // Another process may have added it in between.
+            anyhow::ensure!(e.to_string().contains("duplicate column"), e);
+        }
+    }
     Ok(conn)
 }
 
@@ -157,18 +167,74 @@ fn spent_on(conn: &Connection) -> Result<u64> {
 /// Atomically check policy and reserve amount + fee BEFORE signing.
 pub fn reserve_spend(data_dir: &str, address: &str, amount: u64, fee: u64,
     context_id: &Option<String>, policy: &crate::policy::SpendingPolicy) -> Result<i64> {
+    reserve(data_dir, address, amount, fee, context_id, policy, None)
+}
+
+/// [`reserve_spend`] for something that must be paid at most once, such as an
+/// invoice. Refused while any earlier attempt for `reference` is on record.
+pub fn reserve_spend_once(data_dir: &str, address: &str, amount: u64, fee: u64,
+    context_id: &Option<String>, policy: &crate::policy::SpendingPolicy, reference: &str) -> Result<i64> {
+    reserve(data_dir, address, amount, fee, context_id, policy, Some(reference))
+}
+
+fn reserve(data_dir: &str, address: &str, amount: u64, fee: u64, context_id: &Option<String>,
+    policy: &crate::policy::SpendingPolicy, reference: Option<&str>) -> Result<i64> {
     let total = amount.checked_add(fee).ok_or_else(|| anyhow::anyhow!("Amount overflow"))?;
     let _ = i64::try_from(total)?;
     let mut conn = open_audit_db(data_dir)?;
     let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    if let Some(reference) = reference {
+        if let Some(earlier) = attempt_on(&tx, reference, Some(address))? {
+            anyhow::bail!("{earlier}");
+        }
+    }
     let spent = spent_on(&tx)?;
     crate::policy::check_proposal(policy, address, total, context_id, spent)
         .map_err(|e| anyhow::anyhow!("{e}"))?;
-    tx.execute("INSERT INTO spend_reservations(address, amount, fee, context_id) VALUES (?1,?2,?3,?4)",
-        rusqlite::params![address, amount, fee, context_id])?;
+    tx.execute("INSERT INTO spend_reservations(address, amount, fee, context_id, reference) VALUES (?1,?2,?3,?4,?5)",
+        rusqlite::params![address, amount, fee, context_id, reference])?;
     let id = tx.last_insert_rowid();
     tx.commit()?;
     Ok(id)
+}
+
+/// An earlier signing attempt for something that must be paid at most once.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EarlierAttempt {
+    pub timestamp: String,
+    /// `None` if the process stopped before the transaction id was recorded.
+    pub txid: Option<String>,
+}
+
+impl std::fmt::Display for EarlierAttempt {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "PAYMENT_ALREADY_ATTEMPTED: this wallet already started a payment for this at {} ({}). \
+            Check that payment's status; do not pay it again.", self.timestamp,
+            self.txid.as_deref().map_or("transaction id unknown".into(), |t| format!("transaction {t}")))
+    }
+}
+
+pub fn earlier_attempt(data_dir: &str, reference: &str) -> Result<Option<EarlierAttempt>> {
+    attempt_on(&open_audit_db(data_dir)?, reference, None)
+}
+
+/// With `address`, a recent spend to it that carries no reference counts too: an
+/// older version, or an ordinary send, may have paid the same thing.
+fn attempt_on(conn: &Connection, reference: &str, address: Option<&str>) -> Result<Option<EarlierAttempt>> {
+    use rusqlite::OptionalExtension;
+    Ok(conn.query_row(
+        "SELECT timestamp, txid FROM spend_reservations WHERE reference=?1
+         OR (reference IS NULL AND address=?2 AND timestamp >= strftime('%Y-%m-%dT%H:%M:%fZ','now','-1 day'))
+         ORDER BY id DESC LIMIT 1",
+        rusqlite::params![reference, address], |r| Ok(EarlierAttempt { timestamp: r.get(0)?, txid: r.get(1)? })).optional()?)
+}
+
+/// Return a reservation whose transaction was certainly never broadcast.
+/// Never call this after an unclear broadcast.
+pub fn release_unsent(data_dir: &str, reservation: i64) -> Result<()> {
+    let conn = open_audit_db(data_dir)?;
+    conn.execute("DELETE FROM spend_reservations WHERE id=?1 AND txid IS NULL", [reservation])?;
+    Ok(())
 }
 
 pub fn settle_spend(data_dir: &str, reservation: i64, txid: &str) -> Result<()> {
@@ -218,6 +284,45 @@ mod tests {
         })}).collect();
         assert_eq!(workers.into_iter().filter_map(|t|t.join().ok()).filter(|ok|*ok).count(),1);
         assert_eq!(daily_spent(path.to_str().unwrap()).unwrap(),61);
+        std::fs::remove_dir_all(path).unwrap();
+    }
+    #[test]
+    fn an_invoice_is_reserved_once_until_certainly_unsent() {
+        let path=dir(); let d=path.to_str().unwrap();
+        let policy=crate::policy::SpendingPolicy::default();
+        let once=|r| reserve_spend_once(d,"a",10,1,&None,&policy,r);
+        let id=once("invoice:1").unwrap();
+        // The process died, or the broadcast was unclear: still blocked.
+        assert!(once("invoice:1").unwrap_err().to_string().contains("PAYMENT_ALREADY_ATTEMPTED"));
+        once("invoice:2").unwrap();
+        // Ordinary sends are never blocked, but one to an invoice's address
+        // counts as an attempt to pay it.
+        reserve_spend(d,"b",10,1,&None,&policy).unwrap();
+        reserve_spend(d,"b",10,1,&None,&policy).unwrap();
+        assert!(reserve_spend_once(d,"b",10,1,&None,&policy,"invoice:4").is_err());
+        settle_spend(d,id,"tx1").unwrap();
+        assert!(once("invoice:1").unwrap_err().to_string().contains("transaction tx1"));
+        // A settled spend cannot be released.
+        release_unsent(d,id).unwrap();
+        assert_eq!(earlier_attempt(d,"invoice:1").unwrap().unwrap().txid.as_deref(),Some("tx1"));
+        let id=once("invoice:3").unwrap();
+        release_unsent(d,id).unwrap();
+        once("invoice:3").unwrap();
+        std::fs::remove_dir_all(path).unwrap();
+    }
+    #[test]
+    fn existing_audit_databases_gain_the_reference_column() {
+        let path=dir(); let d=path.to_str().unwrap();
+        Connection::open(path.join("audit.sqlite")).unwrap().execute_batch(
+            "CREATE TABLE spend_reservations(id INTEGER PRIMARY KEY AUTOINCREMENT,
+             timestamp TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+             address TEXT NOT NULL, amount INTEGER NOT NULL, fee INTEGER NOT NULL, context_id TEXT, txid TEXT);
+             INSERT INTO spend_reservations(address,amount,fee) VALUES('a',5,1);").unwrap();
+        assert_eq!(daily_spent(d).unwrap(),6);
+        // The old row paid this address without saying what for.
+        assert!(reserve_spend_once(d,"a",10,1,&None,&Default::default(),"invoice:1").is_err());
+        reserve_spend_once(d,"b",10,1,&None,&Default::default(),"invoice:1").unwrap();
+        assert_eq!(daily_spent(d).unwrap(),17);
         std::fs::remove_dir_all(path).unwrap();
     }
 }
