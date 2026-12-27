@@ -166,6 +166,36 @@ class DependencySecurityTests(unittest.TestCase):
         audit["vulnerabilities"]["list"][0]["advisory"]["id"] = "RUSTSEC-2027-0001"
         self.assertTrue(GUARD.validate_audit(audit, sqlite_verified=True))
 
+    def test_dalek_exception_requires_the_serial_backend(self):
+        config = self.root / "rust/.cargo/config.toml"
+        config.parent.mkdir(parents=True)
+        self.assertTrue(GUARD.validate_dalek_backend(self.root))
+        config.write_text('[build]\nrustflags = ["--cfg", "zcash_unstable=\\"nu6.3\\""]\n')
+        self.assertTrue(GUARD.validate_dalek_backend(self.root))
+        # A commented-out or misplaced flag does not count.
+        config.write_text('# curve25519_dalek_backend="serial"\n[build]\n'
+                          'rustflags = ["curve25519_dalek_backend=\\"serial\\""]\n')
+        self.assertTrue(GUARD.validate_dalek_backend(self.root))
+        # The flag must sit in [build], not another table.
+        config.write_text('[target.x86_64-unknown-linux-gnu]\n'
+                          'rustflags = ["--cfg", "curve25519_dalek_backend=\\"serial\\""]\n')
+        self.assertTrue(GUARD.validate_dalek_backend(self.root))
+        config.write_text('[build]\nrustflags = ["--cfg", "curve25519_dalek_backend=\\"serial\\""]\n')
+        self.assertEqual(GUARD.validate_dalek_backend(self.root), [])
+        config.write_text('[build]\nrustflags = [\n    "--cfg", "zcash_unstable=\\"nu6.3\\"",\n'
+                          '    # forced backend\n    "--cfg", "curve25519_dalek_backend=\\"serial\\"",\n]\n')
+        self.assertEqual(GUARD.validate_dalek_backend(self.root), [])
+        # The repository's real build configuration carries the workaround.
+        self.assertEqual(GUARD.validate_dalek_backend(Path(__file__).resolve().parents[2]), [])
+        audit = {"vulnerabilities": {"list": [{
+            "advisory": {"id": "RUSTSEC-2026-0620"},
+            "package": {"name": "curve25519-dalek", "version": "4.1.3"},
+        }]}}
+        self.assertTrue(GUARD.validate_audit(audit))
+        self.assertEqual(GUARD.validate_audit(audit, dalek_serial=True), [])
+        audit["vulnerabilities"]["list"][0]["package"]["version"] = "5.0.0"
+        self.assertTrue(GUARD.validate_audit(audit, dalek_serial=True))
+
     def test_fresh_audit_blocks_new_findings_and_unsound_warnings(self):
         self.assertTrue(GUARD.validate_audit({"error": "database unavailable"}))
         audit = {"vulnerabilities": {"list": []}, "warnings": {"unsound": [{}]}}

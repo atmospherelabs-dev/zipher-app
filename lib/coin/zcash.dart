@@ -17,7 +17,7 @@ class ZcashCoin extends CoinBase {
     LWInstance("Zec.rocks (Global)", "https://zec.rocks:443"),
     // Zcash Labs' ztreamer network: answers from a local index per region.
     LWInstance("Fastz.cash (Global)", "https://rpc.fastz.cash:443"),
-    LWInstance("ZecBlock (Mainnet)", "https://lightwalletd.mainnet.cipherscan.app:443"),
+    LWInstance("ZecBlock (Mainnet)", "https://rpc.zecblock.com:443"),
     LWInstance("Zec.rocks (NA)", "https://na.zec.rocks:443"),
     LWInstance("Zec.rocks (SA)", "https://sa.zec.rocks:443"),
     LWInstance("Zec.rocks (EU)", "https://eu.zec.rocks:443"),

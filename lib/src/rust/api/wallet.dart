@@ -152,14 +152,6 @@ Future<String> generateDiversifiedAddress(
         includeOrchard: includeOrchard,
         includeSapling: includeSapling);
 
-Future<List<PaymentRecipient>> parsePaymentUri({required String uri}) =>
-    RustLib.instance.api.crateApiWalletParsePaymentUri(uri: uri);
-
-Future<String> buildPaymentUri(
-        {required String address, required BigInt amount, String? memo}) =>
-    RustLib.instance.api.crateApiWalletBuildPaymentUri(
-        address: address, amount: amount, memo: memo);
-
 Future<void> deleteWalletData({required String dataDir}) =>
     RustLib.instance.api.crateApiWalletDeleteWalletData(dataDir: dataDir);
 

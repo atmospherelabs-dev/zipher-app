@@ -73,4 +73,24 @@ void main() {
     expect(opened, 'deposit');
     expect(tester.takeException(), isNull);
   });
+  testWidgets('an expired send leaves In progress and keeps its date',
+      (tester) async {
+    final dead = Tx.from(100, 0, 0, DateTime(2026, 11, 22, 15, 4), 'dead',
+        'dead', -1.5001, null, null, null, [],
+        kind: 'sent', fee: .0001, expiredUnmined: true);
+    await tester.pumpWidget(MaterialApp(
+        theme: ZipherTheme.dark,
+        home: Scaffold(
+            body: WalletActivityPanel(
+                chat: const Text('Conversation'),
+                selectedTab: WalletHomeTab.activity,
+                onTabChanged: (_) {},
+                transactions: [dead],
+                swaps: [],
+                onTransaction: (_) {},
+                onSwap: (_) {}))));
+    expect(find.text('In progress'), findsNothing);
+    expect(find.text('Not sent'), findsOneWidget);
+    expect(find.text('Failed'), findsOneWidget);
+  });
 }

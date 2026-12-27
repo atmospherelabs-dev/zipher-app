@@ -12,6 +12,7 @@ import 'package:share_plus/share_plus.dart';
 import '../../accounts.dart';
 import '../../coin/coins.dart';
 import '../../services/wallet_service.dart';
+import '../../services/zip321.dart';
 import '../../zipher_theme.dart';
 import '../utils.dart';
 
@@ -575,9 +576,19 @@ class _RequestPaymentSheetState extends State<_RequestPaymentSheet> {
       setState(() => _step = 1);
     } else if (_step == 1) {
       final amountZat = stringToAmount(_amountController.text.trim());
-      final memo = _buildMemo();
-      final scheme = isTestnet ? 'zcash-test' : 'zcash';
-      _paymentURI = '$scheme:$widget.address?amount=${amountZat / ZECUNIT}&memo=${Uri.encodeComponent(memo)}';
+      try {
+        _paymentURI = buildZip321(
+          address: widget.address,
+          amountZat: amountZat,
+          memo: _buildMemo(),
+          testnet: isTestnet,
+        );
+      } on Zip321Exception catch (e) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(e.message)),
+        );
+        return;
+      }
       setState(() => _step = 2);
     }
   }

@@ -286,14 +286,6 @@ pub async fn generate_diversified_address(
     legacy_err()
 }
 #[allow(unused_variables)]
-pub fn parse_payment_uri(uri: String) -> Result<Vec<PaymentRecipient>> {
-    legacy_err()
-}
-#[allow(unused_variables)]
-pub fn build_payment_uri(address: String, amount: u64, memo: Option<String>) -> Result<String> {
-    legacy_err()
-}
-#[allow(unused_variables)]
 pub async fn delete_wallet_data(data_dir: String) -> Result<()> {
     legacy_err()
 }

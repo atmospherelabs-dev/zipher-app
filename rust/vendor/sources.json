@@ -1,153 +1,198 @@
 {
-  "zakura_common": "4.0.0",
+  "zakura_common": "7.0.0",
   "crates": [
     {
       "crate": "zcash_client_backend",
       "version": "0.24.0",
       "sha256": "07ad58d8ca5daacbc089bf82ec09e45cf2a8be40adeb40b9399b16545c81a528",
       "source": "https://crates.io/api/v1/crates/zcash_client_backend/0.24.0/download",
-      "patch_sha256": "0719f823186a6cdc8f7e4c846bf277669c55c598aa8c4f42990cda0f84eaa604"
+      "patch_sha256": "a94e1a72bd51ba29b792032352ac15ade5befdb61b9c116056159b77cb696a3a"
     },
     {
       "crate": "zcash_client_sqlite",
       "version": "0.22.0",
       "sha256": "dd92e4334619b1e3f67019254049318ec0d0240a3c15d853bdf2ac4bba597078",
       "source": "https://crates.io/api/v1/crates/zcash_client_sqlite/0.22.0/download",
-      "patch_sha256": "f70fa20894223967ecbac88a751827730a292b5c666ead0a6a4523951489d647"
+      "patch_sha256": "8f5af54662d2127a80b6b13ddbfd8e8a15a227a164320a3ac4aef3c1d6585687"
     },
     {
       "crate": "zcash_pool_migration",
       "version": "0.2.0",
       "sha256": "5b5211aea88f920316150527eda23efe419b507d03c8dda9e655bfbf22bfa68d",
       "source": "https://crates.io/api/v1/crates/zcash_pool_migration/0.2.0/download",
-      "patch_sha256": "2e8a4d41c2d0d8a18744162dae37cb3a9d266a952b76f33824d187571f6f19f5"
+      "patch_sha256": "45125f4a957098b4b63bffc3854fa67f344bf32484f59a53bd92324dfeaedf64"
     }
   ],
   "published_dependencies": [
     {
       "crate": "zakura-address",
-      "version": "4.0.0",
-      "sha256": "e8621c37ff7444685ce23b2e36c3516d5309c241c63c89de83d4abab2fcdf8e4"
+      "version": "7.0.0",
+      "sha256": "694c7de06ac5880587f79929af34afb42dd587d81a00f053d6db9c7013f50cd7"
     },
     {
       "crate": "zakura-bellman",
-      "version": "4.0.0",
-      "sha256": "14951c09302fea912334d5053d0513930bba31db0ef9e6d6c2ae0b6c9fdd9b50"
+      "version": "7.0.0",
+      "sha256": "4b27a687a7875205a41b37f29151fea743b764d0a7ebb0ee9e53c3bbbddd95da"
+    },
+    {
+      "crate": "zakura-bento",
+      "version": "0.1.0",
+      "sha256": "feb6bc45a1c5ec17d7721ddefec96edfbc0f15620e9aea845b482b3b67f61c97"
+    },
+    {
+      "crate": "zakura-bento-core",
+      "version": "0.1.0",
+      "sha256": "22674d025e6df7ef104c85d725b9f6ba492743dc26bc2b826fdb03afddc87e4e"
+    },
+    {
+      "crate": "zakura-bento-macros",
+      "version": "0.1.0",
+      "sha256": "4ec31cdcdd72866e1aed6ff8a5d38fdb56e5038cdf86f44b0f45cf84ef4bf224"
     },
     {
       "crate": "zakura-bls12-381",
-      "version": "4.0.0",
-      "sha256": "4c29fa2e8eb48b4dfec34e395515bad046355cac6292275e666818757ea4b077"
+      "version": "7.0.0",
+      "sha256": "0f4a65f1c07d0e23db12d79b17965f63c2c65915ce3ce605bdc643bbc900b1fe"
     },
     {
       "crate": "zakura-equihash",
-      "version": "4.0.0",
-      "sha256": "b2f460f432240b51eba911f4389ac40a549399cd14589d6773cb39239583f20c"
+      "version": "7.0.0",
+      "sha256": "49f7c4fd86bda9b267a7a8d5e18a294cd0fe71246b565de79af11605c76f5b1a"
     },
     {
       "crate": "zakura-halo2-gadgets",
-      "version": "4.0.0",
-      "sha256": "bef6f7773ca5b921daadbe5e9af0c9f79cfcadf06d32ed064f40df2ed852ba59"
+      "version": "7.0.0",
+      "sha256": "3a304682d1c914ad16e1c0a9b2ed93bedac91e7965d3ecbaef81213ef97a9be9"
     },
     {
       "crate": "zakura-halo2-poseidon",
-      "version": "4.0.0",
-      "sha256": "dd0834743e66872b7d4fb793eec6e04792fa4bf8820247ba2a074827dd9e081b"
+      "version": "7.0.0",
+      "sha256": "58215a43c2f6456813cb7fb89f2d1888c8b09c2f8ca17bf14e07f5a5d6cae07d"
     },
     {
       "crate": "zakura-halo2-proofs",
-      "version": "4.0.0",
-      "sha256": "75017874a7c0e2f8f1ffacf5b68ca96951cd4e470f2eb9aa3822becb19453d25"
+      "version": "7.0.0",
+      "sha256": "2ac12435c289bb995aab5e2793760bb68d19fae5ad2a087d727e8c2efcec2ceb"
     },
     {
       "crate": "zakura-jubjub",
-      "version": "4.0.0",
-      "sha256": "8573c50855bc41efbac00f595fe3f93eeb0aaac33b0d508899940ad33f958699"
+      "version": "7.0.0",
+      "sha256": "b0fc891f812646e0d3f29e178020ecd89c6ce636c15dd6e0ad8430de55dd8e7e"
     },
     {
       "crate": "zakura-keys",
-      "version": "4.0.0",
-      "sha256": "1f0ecdede4e9329b2c2dd9d3e2afd3be630e69a1b7ecc67fe4f0aab5dc2a018d"
+      "version": "7.0.0",
+      "sha256": "341496e610d5142d556973e0afb140591b181a30d9d8349c08bd06f18f08e57d"
     },
     {
       "crate": "zakura-note-encryption",
-      "version": "4.0.0",
-      "sha256": "0ae22fc88267ae8e8145cdbc7010758846563766745fc3f16e1e6430dcb3fc7d"
+      "version": "7.0.0",
+      "sha256": "b631b7cd9a5f6c603cd663d68d7caa770d7b972444c5cd6562154376cd3b1619"
     },
     {
       "crate": "zakura-orchard",
-      "version": "4.0.0",
-      "sha256": "ded68d0841754e5cd9c6a976e3c1bf64275fbfa4cfca0e5b4ee5ee44d5bb7e74"
+      "version": "7.0.0",
+      "sha256": "36c8dde0d295bbd009f91451b67e13e6f7d606fb5cf288bfcd9a88b4a565fa4c"
     },
     {
       "crate": "zakura-orchard-legacy",
-      "version": "4.0.0",
-      "sha256": "02810d2eb43f874d5dde9af4079d53deb8a971d662f900dc7144df6cfbd64dd4"
+      "version": "7.0.0",
+      "sha256": "e07e8323f9afb3896b52c2ff42cef02d58753e9ef1d13d72849e481aeecf36d1"
     },
     {
       "crate": "zakura-pairing",
-      "version": "4.0.0",
-      "sha256": "ed51c91aa634b4b56e6ada8ceef6053ac4102eeaba6725fb9af90c794a451551"
+      "version": "7.0.0",
+      "sha256": "122c193bb2c81f074bc479e1d0240baae942d1a8b0c4a57cdbc8e3c52639ae71"
     },
     {
       "crate": "zakura-pasta-curves",
-      "version": "4.0.0",
-      "sha256": "f6ff39b7440a3e61ae9b19afc4254f027bb6be69796b24566504e0e78a525cb6"
+      "version": "7.0.0",
+      "sha256": "4b5076ce4ee40bdec2a4dacd1cf0e705a311d2d00e1c7f814fc87db8691c35fb"
     },
     {
       "crate": "zakura-pczt",
-      "version": "0.1.0-rc9",
-      "sha256": "6a0b24dfffac352758535095baf5c3f62bff1bc58dfbc7ed4455c072e5855b53"
+      "version": "0.2.0-rc.1",
+      "sha256": "ca742f5fcae158d7f0b90c28cec5986ae47f81d83724136e3286377e0d9c7b4c"
     },
     {
       "crate": "zakura-primitives",
-      "version": "4.0.0",
-      "sha256": "c380aeac887e935cbe05aebe0f417cb1cd16ecc802ee67b05b1cbaf2294d8467"
+      "version": "7.0.0",
+      "sha256": "9212eef31beb0445da8b39e9a29a2c1c30529ab624ffd105780300c7ddbe008a"
     },
     {
       "crate": "zakura-proofs",
-      "version": "4.0.0",
-      "sha256": "ea1789e689b6ed80e139290f49057599f5b79f5fa33234f21d35dce27cb1b33f"
+      "version": "7.0.0",
+      "sha256": "23141becdd4a95310f42965fdaac1244aed237bfb586aa26d5135d2f0c7a8c79"
     },
     {
       "crate": "zakura-protocol",
-      "version": "4.0.0",
-      "sha256": "b28415ef2e0210e62bc4f9277a1d2878aecdcf13d71dc92aac5582a108cd1ff5"
+      "version": "7.0.0",
+      "sha256": "b43aca710644af979828ac65cd13c647e6c1ebe99714d868b238f5acf8adcbdb"
     },
     {
       "crate": "zakura-reddsa",
-      "version": "4.0.0",
-      "sha256": "f78f4044021672bbbdb7a780de81e7f1e15315af85425ed6f525ad5815d38cc7"
+      "version": "7.0.0",
+      "sha256": "eaec940e59f4e25656ea7aea3a00f4bf3c6053390ec451cd606f61f52aa9ccbc"
     },
     {
       "crate": "zakura-reddsa-frost",
-      "version": "4.0.0",
-      "sha256": "393052aa005e9629c28aea189f0d2ceb4860884aca9ea33e12b39399231006e6"
+      "version": "7.0.0",
+      "sha256": "a874ae94c6f4e5494b067f2016ac38d980bddec29bb7e31210280a8ac3e9dcb9"
     },
     {
       "crate": "zakura-redjubjub",
-      "version": "4.0.0",
-      "sha256": "49ba9fdc71a5b108c81355e82d6b7ab2c87782617221c9629d652531c9d98a52"
+      "version": "7.0.0",
+      "sha256": "34001a88d1ad5cc2a2748bbdffcf101a80ae13885e379c31255e665798da2dfe"
     },
     {
       "crate": "zakura-sapling-crypto",
-      "version": "4.0.0",
-      "sha256": "c723f61c7b67b057185edf592111ffab15909b7f2649b6b5690ee6ac47d70d5d"
+      "version": "7.0.0",
+      "sha256": "163ca4717adbc8e2ed82f85f9aa9b1311be31c2006397b47fe94d8e8047673fc"
+    },
+    {
+      "crate": "zakura-sensei",
+      "version": "0.2.0-rc.1",
+      "sha256": "7dc04fd2b2e1395aa54cb40f5aed44f86027922c9a5025289599304e7bd5f847"
+    },
+    {
+      "crate": "zakura-sensei-artifacts",
+      "version": "0.3.0-rc.1",
+      "sha256": "6dd1699e55a2393baf1ba32b678eabc4a0f827f3d627e5600f055fa9517ec45a"
+    },
+    {
+      "crate": "zakura-sensei-macros",
+      "version": "0.1.2-rc.1",
+      "sha256": "28b51b4e58d20b3af447ad9b900d44f30d01ce8b1acef7f1476ce8fc0acb4409"
+    },
+    {
+      "crate": "zakura-sensei-shared",
+      "version": "0.3.0-rc.1",
+      "sha256": "2468f198b385606ac06921c5848bda786f7ce18cda865fd03677616bc017c4b3"
     },
     {
       "crate": "zakura-sinsemilla",
-      "version": "4.0.0",
-      "sha256": "f7dc75ec00057cd09465b97673674581725eb3bc260043e88f0f22bf4cccc84c"
+      "version": "7.0.0",
+      "sha256": "cd69e5dc00fb80b2e3ed94fd1168c9439f165d218887d223e1a3c457fafc294e"
     },
     {
       "crate": "zakura-transparent",
-      "version": "4.0.0",
-      "sha256": "56d9a18d51d990c681baf2b6eb427173ba7899f58d9c0f8966901d2257bda9e4"
+      "version": "7.0.0",
+      "sha256": "7c35b51eeab4abb0d2ee50dcd36e29517b0a7b6e4b591ad1078dcd16a6b08ee1"
+    },
+    {
+      "crate": "zakura-udon",
+      "version": "0.4.0-rc.1",
+      "sha256": "93f6aec235f754e06e8687f3e33922b1779ac47df682ced68a76f6251f95ec6b"
+    },
+    {
+      "crate": "zakura-zcash-script",
+      "version": "0.0.4",
+      "sha256": "00f8721fe955a445f2464c1ef703a52c48d811191e9e924f6397216747e9e408"
     },
     {
       "crate": "zakura-zip321",
-      "version": "4.0.0",
-      "sha256": "077cc7259ccd55e71852eca10d2709ab3fb33ab5b53bffa9989d05a059619eb2"
+      "version": "7.0.0",
+      "sha256": "da6f9bbd8ef973ed6f43152770a2e7457dab8b5ea9784a7b0fc23eb6f395bafb"
     }
   ],
   "backport_sources": [

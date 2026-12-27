@@ -17,7 +17,8 @@ use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use xeddsa::{xed25519, Sign as _, Verify as _};
 use zcash_keys::keys::{UnifiedAddressRequest, UnifiedFullViewingKey};
 use zcash_primitives::transaction::{
-    sighash::SignableInput, sighash_v5::v5_signature_hash, txid::TxIdDigester,
+    sighash::{signature_hash, SignableInput},
+    txid::TxIdDigester,
 };
 
 type FrostSuite = PallasBlake2b512;
@@ -668,11 +669,10 @@ pub fn frost_pczt_signing_request(pczt_bytes: Vec<u8>) -> Result<FrostPcztSignin
         .into_effects()
         .map_err(|e| anyhow!("PCZT does not contain signable transaction effects: {:?}", e))?;
     let txid_parts = effects.digest(TxIdDigester);
-    let sighash = v5_signature_hash(&effects, &SignableInput::Shielded, &txid_parts);
-    let sighash_bytes: [u8; 32] = sighash
-        .as_ref()
-        .try_into()
-        .map_err(|_| anyhow!("invalid shielded sighash length"))?;
+    // Dispatch on the PCZT's own transaction version (v6 from NU7), not a fixed v5 digest.
+    let sighash = signature_hash(&effects, &SignableInput::Shielded, &txid_parts)
+        .map_err(|e| anyhow!("Compute shielded sighash: {:?}", e))?;
+    let sighash_bytes: [u8; 32] = *sighash.as_ref();
     let sighash_hex = hex::encode(sighash_bytes);
 
     // The in-memory Pczt type no longer implements serde; use the v2 wire encoding
@@ -781,7 +781,9 @@ pub fn frost_create_view_from_group_key(
                 .default_address(UnifiedAddressRequest::ORCHARD)
                 .map_err(|e| anyhow!("FROST address derivation failed: {:?}", e))?;
             return Ok(FrostWalletView {
-                ufvk: ufvk.encode(&network),
+                ufvk: ufvk
+                    .encode(&network)
+                    .map_err(|e| anyhow!("Encode FROST UFVK: {e}"))?,
                 address: ua.encode(&network),
                 group_public_key_hex,
                 orchard_fvk_hex: hex::encode(fvk_bytes),

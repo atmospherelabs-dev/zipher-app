@@ -32,4 +32,19 @@ void main() {
     expect(find.text('Sending'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+  testWidgets('a send that expired unmined reads as not sent, never pending',
+      (tester) async {
+    final tx = Tx.from(100, 0, 0, DateTime(2026, 11, 22, 15, 4), 'short',
+        'full', -1.5001, null, null, null, [],
+        kind: 'sent', fee: .0001, expiredUnmined: true);
+    await tester.pumpWidget(MaterialApp(
+        theme: ZipherTheme.dark,
+        home:
+            Scaffold(body: WalletActivityRow(transaction: tx, onTap: () {}))));
+    expect(find.text('Not sent'), findsOneWidget);
+    expect(find.text('Failed'), findsOneWidget);
+    expect(find.text('Sending'), findsNothing);
+    expect(find.text('Confirming'), findsNothing);
+    expect(find.text('Nov 22 · 15:04'), findsOneWidget);
+  });
 }

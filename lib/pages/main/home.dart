@@ -17,6 +17,7 @@ import '../../zipher_theme.dart';
 import '../../services/near_intents.dart';
 import '../../router.dart' show InvoicePayArgs;
 import '../../services/cipherpay_client.dart';
+import '../../services/zip321.dart' show Zip321Exception, isZcashPaymentUri;
 import '../../services/hitl_watch_service.dart';
 import '../accounts/send.dart';
 import '../accounts/split.dart';
@@ -423,18 +424,22 @@ class _HomeState extends State<HomePageInner> {
                                       );
                                       return true;
                                     }
-                                    try {
-                                      final sc =
-                                          SendContext.fromPaymentURI(code);
-                                      GoRouter.of(context).push(
-                                        '/account/quick_send',
-                                        extra: sc,
-                                      );
-                                    } catch (_) {
-                                      GoRouter.of(context).push(
-                                        '/account/quick_send',
-                                      );
+                                    SendContext? sc;
+                                    if (isZcashPaymentUri(code)) {
+                                      try {
+                                        sc = SendContext.fromZip321(code);
+                                      } on Zip321Exception catch (e) {
+                                        ScaffoldMessenger.maybeOf(context)
+                                            ?.showSnackBar(SnackBar(
+                                                content: Text(
+                                                    'Payment request not opened: ${e.message}')));
+                                        return true;
+                                      }
                                     }
+                                    GoRouter.of(context).push(
+                                      '/account/quick_send',
+                                      extra: sc,
+                                    );
                                     return true;
                                   }, closeBeforeOnCode: true),
                                 );

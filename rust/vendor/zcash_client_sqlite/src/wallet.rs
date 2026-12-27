@@ -517,7 +517,11 @@ pub(crate) fn add_account<P: consensus::Parameters>(
     #[cfg(not(feature = "zcashd-compat"))]
     let zcashd_legacy_address_index: i64 = LEGACY_ADDRESS_INDEX_NULL;
 
-    let ufvk_encoded = viewing_key.ufvk().map(|ufvk| ufvk.encode(params));
+    let ufvk_encoded = viewing_key
+        .ufvk()
+        .map(|ufvk| ufvk.encode(params))
+        .transpose()
+        .map_err(|e| SqliteClientError::CorruptedData(format!("Unable to encode viewing key: {e}")))?;
     let account_id = conn
         .query_row(
             r#"
@@ -556,7 +560,7 @@ pub(crate) fn add_account<P: consensus::Parameters>(
                 ":zcashd_legacy_address_index": zcashd_legacy_address_index,
                 ":key_source": key_source,
                 ":ufvk": ufvk_encoded,
-                ":uivk": uivk.encode(params),
+                ":uivk": uivk.encode(params).map_err(|e| SqliteClientError::CorruptedData(format!("Unable to encode viewing key: {e}")))?,
                 ":orchard_ivk_item_cache": ivk_cache.orchard,
                 ":sapling_ivk_item_cache": ivk_cache.sapling,
                 ":p2pkh_ivk_item_cache": ivk_cache.p2pkh,
@@ -1577,7 +1581,7 @@ pub(crate) fn get_last_generated_address_matching<P: consensus::Parameters>(
                 SqliteClientError::CorruptedData("Not a valid Zcash recipient address".to_owned())
             })
             .and_then(|addr| match addr {
-                Address::Unified(ua) => Ok(ua),
+                Address::Unified(ua) => Ok(*ua),
                 _ => Err(SqliteClientError::CorruptedData(format!(
                     "Addresses table contains {addr_str} which is not a unified address",
                 ))),
@@ -1639,7 +1643,7 @@ pub(crate) fn upsert_address<P: consensus::Parameters>(
             .flatten()
             .map(|addr_str| UnifiedAddress::decode(params, &addr_str))
             .transpose()
-            .map_err(SqliteClientError::CorruptedData)?;
+            .map_err(|e| SqliteClientError::CorruptedData(e.to_string()))?;
 
         match previously_exposed_as {
             Some(addr) if &addr != address => {
@@ -1771,7 +1775,7 @@ pub(crate) fn get_unified_full_viewing_keys<P: consensus::Parameters>(
         let ufvk_str: Option<String> = row.get(1)?;
         if let Some(ufvk_str) = ufvk_str {
             let ufvk = UnifiedFullViewingKey::decode(params, &ufvk_str)
-                .map_err(SqliteClientError::CorruptedData);
+                .map_err(|e| SqliteClientError::CorruptedData(e.to_string()));
             Ok(Some((AccountUuid(row.get(0)?), ufvk)))
         } else {
             Ok(None)
@@ -1964,9 +1968,9 @@ fn upgrade_account_ufvk<P: consensus::Parameters>(
     }
 
     let account_id = existing_account.internal_id();
-    let ufvk_encoded = ufvk.encode(params);
+    let ufvk_encoded = ufvk.encode(params).map_err(|e| SqliteClientError::CorruptedData(format!("Unable to encode viewing key: {e}")))?;
     let uivk = ufvk.to_unified_incoming_viewing_key();
-    let uivk_encoded = uivk.encode(params);
+    let uivk_encoded = uivk.encode(params).map_err(|e| SqliteClientError::CorruptedData(format!("Unable to encode viewing key: {e}")))?;
     let ivk_cache = IvkItemCache::from_uivk(&uivk);
 
     conn.execute(
@@ -2020,7 +2024,7 @@ fn upgrade_account_uivk<P: consensus::Parameters>(
     }
 
     let account_id = existing_account.internal_id();
-    let uivk_encoded = uivk.encode(params);
+    let uivk_encoded = uivk.encode(params).map_err(|e| SqliteClientError::CorruptedData(format!("Unable to encode viewing key: {e}")))?;
 
     let ivk_cache = IvkItemCache::from_uivk(uivk);
 
