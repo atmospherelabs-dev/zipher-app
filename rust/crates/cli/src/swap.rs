@@ -194,6 +194,8 @@ pub async fn cmd_swap_execute(
         destination_chain: String,
         recipient: String,
         fee: u64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        warning: Option<String>,
     }
 
     print_ok(
@@ -206,6 +208,7 @@ pub async fn cmd_swap_execute(
             destination_chain: dest.blockchain.clone(),
             recipient: recipient.clone(),
             fee,
+            warning: receipt.warning,
         },
         cfg.human,
         |r| {

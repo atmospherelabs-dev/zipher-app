@@ -248,7 +248,7 @@ pub fn save_policy(data_dir: &str, policy: &SpendingPolicy) -> Result<()> {
 // ---------------------------------------------------------------------------
 
 /// EVM addresses are the same in any letter case; every other address must match exactly.
-fn same_address(a: &str, b: &str) -> bool {
+pub fn same_address(a: &str, b: &str) -> bool {
     a == b || (a.starts_with("0x") && a.eq_ignore_ascii_case(b))
 }
 

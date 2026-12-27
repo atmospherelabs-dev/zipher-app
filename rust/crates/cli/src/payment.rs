@@ -7,7 +7,7 @@ use zcash_protocol::consensus::Network;
 
 use crate::helpers::*;
 use crate::market::get_ows_evm_address;
-use crate::spend::{require_policy, Spend};
+use crate::spend::{require_policy, Receipt, Spend};
 use crate::{print_ok, Config};
 
 fn read_402_body(body: &Option<String>) -> Result<String> {
@@ -263,14 +263,40 @@ async fn pay_cross_chain(
         None
     };
 
+    sign_and_request(cfg, client, url, http_method, &evm_info, &payment, &ows_wallet, &evm_address, swap.as_ref())
+        .await
+        .map_err(|e| match &swap {
+            Some(swap) => anyhow::anyhow!(
+                "{e:#} {:.8} ZEC was already swapped as {}: the {} is at {evm_address} on {}, and paying again will use it.",
+                swap.amount as f64 / 1e8, swap.txid, evm_info.asset_symbol, evm_info.chain.name
+            ),
+            None => e,
+        })
+}
+
+/// Sign the checked terms, reserving their value unless a swap already did, and repeat the
+/// request with the payment.
+#[allow(clippy::too_many_arguments)]
+async fn sign_and_request(
+    cfg: &Config,
+    client: &reqwest::Client,
+    url: &str,
+    http_method: &str,
+    evm_info: &zipher_engine::evm_pay::EvmPaymentInfo,
+    payment: &Spend<'_>,
+    ows_wallet: &str,
+    evm_address: &str,
+    swap: Option<&Receipt>,
+) -> Result<()> {
+    let zec_value = payment.amount;
     // Check the passphrase before reserving, so that a wrong one costs no budget.
     drop(read_seed(&cfg.data_dir)?);
     let passphrase = ows_passphrase()?;
     let authorization =
-        zipher_engine::evm_pay::Authorization::new(&evm_info, &evm_address, now_unix_secs()?);
+        zipher_engine::evm_pay::Authorization::new(evm_info, evm_address, now_unix_secs()?);
     let sign = || {
         ows_lib::sign_typed_data(
-            &ows_wallet,
+            ows_wallet,
             &evm_info.network,
             &authorization.typed_data(),
             Some(passphrase.expose_secret()),
@@ -281,8 +307,8 @@ async fn pay_cross_chain(
         .map_err(|e| anyhow::anyhow!("Cannot sign the payment: {e}"))
     };
 
-    let mut header = String::new();
-    let mut warning = None;
+    let mut header = ("", String::new());
+    let mut warning = swap.and_then(|s| s.warning.clone());
     if swap.is_some() {
         header = sign()?;
         zipher_engine::audit::log_event(
@@ -291,7 +317,7 @@ async fn pay_cross_chain(
             Some(payment.to),
             None,
             None,
-            context_id.as_deref(),
+            payment.context_id.as_deref(),
             Some(&authorization.id()),
             None,
         )
@@ -311,7 +337,7 @@ async fn pay_cross_chain(
         "PUT" => client.put(url),
         _ => client.get(url),
     }
-    .header("X-PAYMENT", header)
+    .header(header.0, header.1)
     .send()
     .await
     .map_err(|e| anyhow::anyhow!("The signed payment was sent, but the request failed: {e}. It may still be collected; check before paying again."))?;
@@ -323,6 +349,9 @@ async fn pay_cross_chain(
         println!("  chain:  {} ({})", evm_info.chain.name, evm_info.network);
         println!("  asset:  {} ({})", evm_info.asset_symbol, evm_info.asset_contract);
         println!("  value:  {:.8} ZEC", zec_value as f64 / 1e8);
+        if let Some(swap) = swap {
+            println!("  swap:   {:.8} ZEC + {:.8} fee, txid {}", swap.amount as f64 / 1e8, swap.fee as f64 / 1e8, swap.txid);
+        }
         println!("  retry:  HTTP {}", status);
         if body.len() < 2000 {
             println!("\nResponse:\n{}", body);
@@ -336,7 +365,9 @@ async fn pay_cross_chain(
                 "asset": evm_info.asset_symbol,
                 "amount": evm_info.amount_raw,
                 "zec_value_zatoshis": zec_value,
-                "swap_txid": swap,
+                "swap_txid": swap.map(|s| &s.txid),
+                "swap_amount_zatoshis": swap.map(|s| s.amount),
+                "swap_fee_zatoshis": swap.map(|s| s.fee),
                 "pay_to": evm_info.pay_to,
                 "retry_status": status.as_u16(),
                 "response": body,
@@ -351,7 +382,7 @@ async fn pay_cross_chain(
     Ok(())
 }
 
-/// Swap enough ZEC for the payment and wait until it has arrived. Returns the ZEC txid.
+/// Swap enough ZEC for the payment and wait until it has arrived. Returns the ZEC receipt.
 async fn swap_for_payment(
     cfg: &Config,
     evm_info: &zipher_engine::evm_pay::EvmPaymentInfo,
@@ -360,7 +391,7 @@ async fn swap_for_payment(
     required: u128,
     zec_value: u64,
     context_id: &Option<String>,
-) -> Result<String> {
+) -> Result<Receipt> {
     let amount = zipher_engine::evm_pay::swap_input(zec_value);
     let spend = |to| Spend {
         action: "pay_cross_chain_swap",
@@ -409,10 +440,12 @@ async fn swap_for_payment(
     }
 
     let deposit = quote.deposit_address.as_str();
-    let txid = spend(deposit)
+    let receipt = spend(deposit)
         .send(cfg, |send_amount| quote.validate_for_funding(send_amount))
-        .await?
-        .txid;
+        .await?;
+    let txid = receipt.txid.clone();
+    // The wait below takes minutes and may be interrupted.
+    eprintln!("ZEC sent as {txid}; waiting for the swap at {deposit}.");
     zipher_engine::swap::submit_deposit(&txid, deposit).await.ok();
 
     for i in 0..30 {
@@ -422,7 +455,7 @@ async fn swap_for_payment(
                 eprintln!("  Swap status: {}", status.status);
             }
             if status.is_success() {
-                return Ok(txid);
+                return Ok(receipt);
             }
             if status.is_terminal() {
                 return Err(anyhow::anyhow!(

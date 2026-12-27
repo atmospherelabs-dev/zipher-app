@@ -59,6 +59,9 @@ struct PaymentToken {
     symbol: &'static str,
     contract: &'static str,
     decimals: u32,
+    /// Whether the contract has EIP-3009 transferWithAuthorization, which x402 "exact" needs.
+    /// The Binance-pegged tokens do not (checked on chain 2026-12-27).
+    signed_transfers: bool,
 }
 
 const PAYMENT_TOKENS: &[PaymentToken] = &[
@@ -67,18 +70,21 @@ const PAYMENT_TOKENS: &[PaymentToken] = &[
         symbol: "USDC",
         contract: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
         decimals: 6,
+        signed_transfers: true,
     },
     PaymentToken {
         chain_id: 56,
         symbol: "USDT",
         contract: "0x55d398326f99059fF775485246999027B3197955",
         decimals: 18,
+        signed_transfers: false,
     },
     PaymentToken {
         chain_id: 56,
         symbol: "USDC",
         contract: "0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d",
         decimals: 18,
+        signed_transfers: false,
     },
 ];
 
@@ -96,6 +102,10 @@ pub struct EvmPaymentInfo {
     pub domain_name: String,
     pub domain_version: String,
     pub max_timeout_seconds: u64,
+    /// x402 protocol version of the 402, which decides the reply's format.
+    pub x402_version: u64,
+    /// The accepted option as the server sent it, echoed back in version 2.
+    pub accepted: serde_json::Value,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -112,6 +122,14 @@ pub fn parse_evm_x402(body: &str) -> Result<EvmPaymentInfo> {
     let parsed: serde_json::Value =
         serde_json::from_str(body).map_err(|e| anyhow!("Invalid x402 JSON: {e}"))?;
 
+    let version = match &parsed["x402Version"] {
+        serde_json::Value::Null => 1,
+        v => v.as_u64().unwrap_or(0),
+    };
+    if !matches!(version, 1 | 2) {
+        return Err(anyhow!("Unsupported x402 version {}", parsed["x402Version"]));
+    }
+
     let accepts = parsed["accepts"]
         .as_array()
         .ok_or_else(|| anyhow!("No accepts[] in x402 body"))?;
@@ -120,7 +138,7 @@ pub fn parse_evm_x402(body: &str) -> Result<EvmPaymentInfo> {
     for accept in accepts {
         let network = accept["network"].as_str().unwrap_or_default();
         if let Some(chain) = chain_from_network(network) {
-            match parse_accept(accept, network, &chain) {
+            match parse_accept(accept, network, &chain, version) {
                 Ok(info) => return Ok(info),
                 Err(e) => reason = e,
             }
@@ -129,7 +147,12 @@ pub fn parse_evm_x402(body: &str) -> Result<EvmPaymentInfo> {
     Err(reason)
 }
 
-fn parse_accept(accept: &serde_json::Value, network: &str, chain: &EvmChain) -> Result<EvmPaymentInfo> {
+fn parse_accept(
+    accept: &serde_json::Value,
+    network: &str,
+    chain: &EvmChain,
+    x402_version: u64,
+) -> Result<EvmPaymentInfo> {
     let scheme = accept["scheme"].as_str().unwrap_or_default();
     if scheme != "exact" {
         return Err(anyhow!("Unsupported x402 scheme '{scheme}' on {}", chain.name));
@@ -139,6 +162,10 @@ fn parse_accept(accept: &serde_json::Value, network: &str, chain: &EvmChain) -> 
         .iter()
         .find(|t| t.chain_id == chain.chain_id && t.contract.eq_ignore_ascii_case(asset))
         .ok_or_else(|| anyhow!("Unknown token contract '{asset}' on {}", chain.name))?;
+    // Refuse here, before any ZEC is swapped for a token that cannot make the payment.
+    if !token.signed_transfers {
+        return Err(anyhow!("{} on {} does not support signed payments", token.symbol, chain.name));
+    }
     let amount: u128 = accept["amount"]
         .as_str()
         .or_else(|| accept["maxAmountRequired"].as_str())
@@ -165,13 +192,18 @@ fn parse_accept(accept: &serde_json::Value, network: &str, chain: &EvmChain) -> 
         },
         domain_name: accept["extra"]["name"].as_str().unwrap_or("USD Coin").to_string(),
         domain_version: accept["extra"]["version"].as_str().unwrap_or("2").to_string(),
-        max_timeout_seconds: accept["maxTimeoutSeconds"].as_u64().unwrap_or(30),
+        max_timeout_seconds: accept["maxTimeoutSeconds"].as_u64().unwrap_or(30).min(MAX_VALIDITY_SECS),
+        x402_version,
+        accepted: accept.clone(),
     })
 }
 
 // ---------------------------------------------------------------------------
 // Value in ZEC
 // ---------------------------------------------------------------------------
+
+/// Longest a signed payment stays collectable, whatever the server asks for.
+const MAX_VALIDITY_SECS: u64 = 600;
 
 /// Extra ZEC swapped so that slippage (5%) and price movement (10%) still leave enough.
 const SWAP_BUFFER: f64 = 1.05 * 1.10;
@@ -229,6 +261,7 @@ pub fn target_token<'a>(
 /// An x402 "exact" payment for exactly the terms in an `EvmPaymentInfo`.
 pub struct Authorization {
     network: String,
+    accepted: Option<serde_json::Value>,
     message: serde_json::Value,
     typed_data: serde_json::Value,
     nonce: String,
@@ -271,7 +304,13 @@ impl Authorization {
             },
             "message": message.clone(),
         });
-        Self { network: info.network.clone(), message, typed_data, nonce }
+        Self {
+            network: info.network.clone(),
+            accepted: (info.x402_version == 2).then(|| info.accepted.clone()),
+            message,
+            typed_data,
+            nonce,
+        }
     }
 
     /// The EIP-712 data to sign.
@@ -284,19 +323,26 @@ impl Authorization {
         format!("evm:{}", self.nonce)
     }
 
-    /// The `X-PAYMENT` header value, given the hex signature without a 0x prefix.
-    pub fn header(&self, signature: &str) -> String {
+    /// Name and value of the payment header, given the hex signature without a 0x prefix.
+    pub fn header(&self, signature: &str) -> (&'static str, String) {
         use base64::Engine as _;
         let payload = serde_json::json!({
-            "x402Version": 1,
-            "scheme": "exact",
-            "network": self.network,
-            "payload": {
-                "signature": format!("0x{signature}"),
-                "authorization": self.message,
-            },
+            "signature": format!("0x{signature}"),
+            "authorization": self.message,
         });
-        base64::engine::general_purpose::STANDARD.encode(payload.to_string())
+        let (name, body) = match &self.accepted {
+            Some(accepted) => (
+                "PAYMENT-SIGNATURE",
+                serde_json::json!({ "x402Version": 2, "accepted": accepted, "payload": payload }),
+            ),
+            None => (
+                "X-PAYMENT",
+                serde_json::json!({
+                    "x402Version": 1, "scheme": "exact", "network": self.network, "payload": payload,
+                }),
+            ),
+        };
+        (name, base64::engine::general_purpose::STANDARD.encode(body.to_string()))
     }
 }
 
@@ -373,7 +419,6 @@ mod tests {
         vec![
             token("nep141:zec.omft.near", "ZEC", "zec", 8, zec),
             token("base-usdc", "USDC", "base", 6, usdc),
-            token("bsc-usdc", "USDC", "bsc", 18, usdc),
         ]
     }
 
@@ -384,18 +429,24 @@ mod tests {
     fn the_contract_decides_the_token_and_its_decimals() {
         let base = parse_evm_x402(&body("eip155:8453", BASE_USDC, "10000000")).unwrap();
         assert_eq!((base.asset_symbol.as_str(), base.decimals), ("USDC", 6));
-        let bsc = parse_evm_x402(&body("eip155:56", BSC_USDC, "10000000000000000000")).unwrap();
-        assert_eq!((bsc.asset_symbol.as_str(), bsc.decimals), ("USDC", 18));
-        // Ten dollars at $50 per ZEC, on either chain.
-        let prices = tokens(Some(50.0), Some(1.0));
-        assert_eq!(zec_value(&base, &prices).unwrap(), 20_000_000);
-        assert_eq!(zec_value(&bsc, &prices).unwrap(), 20_000_000);
+        // Ten dollars at $50 per ZEC, whatever the server calls the token.
+        let renamed = body("eip155:8453", BASE_USDC, "10000000").replace("USD Coin", "WETH");
+        for info in [base, parse_evm_x402(&renamed).unwrap()] {
+            assert_eq!(zec_value(&info, &tokens(Some(50.0), Some(1.0))).unwrap(), 20_000_000);
+        }
+    }
+
+    #[test]
+    fn a_signed_payment_expires_soon_whatever_the_server_asks() {
+        let long = body("eip155:8453", BASE_USDC, "1").replace(":60", ":99999999999");
+        assert_eq!(parse_evm_x402(&long).unwrap().max_timeout_seconds, MAX_VALIDITY_SECS);
     }
 
     #[test]
     fn unsupported_terms_are_refused() {
         for (network, asset, amount) in [
             ("eip155:8453", BSC_USDC, "1"),
+            ("eip155:56", BSC_USDC, "1"),
             ("eip155:84532", BASE_USDC, "1"),
             ("eip155:8453", BASE_USDC, "0"),
             ("eip155:8453", BASE_USDC, "-1"),
@@ -430,9 +481,19 @@ mod tests {
         assert_eq!(typed["message"]["to"], info.pay_to);
         assert_eq!(typed["message"]["validBefore"], "1060");
         assert_eq!(typed["domain"]["verifyingContract"], info.asset_contract);
-        let header = base64::engine::general_purpose::STANDARD.decode(auth.header("ab")).unwrap();
-        let header: serde_json::Value = serde_json::from_slice(&header).unwrap();
-        assert_eq!(header["payload"]["authorization"], typed["message"]);
-        assert_eq!(header["payload"]["signature"], "0xab");
+        let v1 = body("eip155:8453", BASE_USDC, "10000");
+        for (version, name) in [("1", "X-PAYMENT"), ("2", "PAYMENT-SIGNATURE")] {
+            let info = parse_evm_x402(&v1.replace("\"x402Version\":1", &format!("\"x402Version\":{version}"))).unwrap();
+            let auth = Authorization::new(&info, "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", 1_000);
+            let (sent_as, value) = auth.header("ab");
+            assert_eq!(sent_as, name);
+            let value = base64::engine::general_purpose::STANDARD.decode(value).unwrap();
+            let value: serde_json::Value = serde_json::from_slice(&value).unwrap();
+            assert_eq!(value["x402Version"].to_string(), version);
+            assert_eq!(value["payload"]["authorization"]["value"], "10000");
+            assert_eq!(value["payload"]["signature"], "0xab");
+            assert_eq!(value["accepted"]["payTo"] == info.pay_to, version == "2");
+        }
+        assert!(parse_evm_x402(&v1.replace("\"x402Version\":1", "\"x402Version\":3")).is_err());
     }
 }

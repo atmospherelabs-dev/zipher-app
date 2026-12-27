@@ -13,9 +13,9 @@ pub async fn cmd_session_open(
     pay_to: String,
     context_id: Option<String>,
 ) -> Result<()> {
+    require_policy(cfg)?;
     // Refuse an unusable token store before any deposit or wallet operation.
     zipher_engine::session::validate_session_storage(&cfg.data_dir)?;
-    require_policy(cfg)?;
     let spend = Spend {
         action: "session_open",
         to: &pay_to,

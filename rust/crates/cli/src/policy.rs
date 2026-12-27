@@ -65,7 +65,7 @@ pub async fn cmd_policy_remove_allowlist(cfg: &Config, address: String) -> Resul
     ensure_data_dir(&cfg.data_dir)?;
     let mut policy = checked_wallet_policy(&cfg.data_dir)?;
 
-    policy.allowlist.retain(|a| a != &address);
+    policy.allowlist.retain(|a| !zipher_engine::policy::same_address(a, &address));
     zipher_engine::policy::save_policy(&cfg.data_dir, &policy)?;
 
     print_ok("removed", cfg.human, |_| {
