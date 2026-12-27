@@ -544,7 +544,7 @@ pub async fn set_progress(synced_height: u32, latest_height: u32) {
 }
 
 /// Maximum blocks behind tip before we consider the wallet "not synced enough to spend".
-const SYNC_TOLERANCE_BLOCKS: u32 = 3;
+pub const SYNC_TOLERANCE_BLOCKS: u32 = 3;
 
 /// Returns true if the wallet has completed at least one scan pass and is
 /// within [`SYNC_TOLERANCE_BLOCKS`] of the chain tip.
