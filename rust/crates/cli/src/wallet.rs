@@ -194,10 +194,10 @@ pub fn checked_wallet_policy(data_dir: &str) -> Result<zipher_engine::policy::Sp
 
 fn ensure_wallet_policy(data_dir: &str) -> Result<zipher_engine::policy::SpendingPolicy> {
     let policy = checked_wallet_policy(data_dir)?;
-    if !std::path::Path::new(data_dir).join("policy.toml").exists() {
-        zipher_engine::policy::save_policy(data_dir, &policy)?;
+    if zipher_engine::policy::create_policy(data_dir, &policy)? {
+        return Ok(policy);
     }
-    Ok(policy)
+    checked_wallet_policy(data_dir)
 }
 
 fn import_restored_seed(

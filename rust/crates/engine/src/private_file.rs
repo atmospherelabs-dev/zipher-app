@@ -5,6 +5,22 @@ use std::path::Path;
 
 /// Write `bytes` to a new 0600 file, then move it over `path`.
 pub fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    write_then(path, bytes, |tmp| std::fs::rename(tmp, path))
+}
+
+/// Write `bytes` to `path` only if nothing is there yet. Returns whether it did.
+pub fn create(path: &Path, bytes: &[u8]) -> io::Result<bool> {
+    match write_then(path, bytes, |tmp| {
+        std::fs::hard_link(tmp, path)?;
+        std::fs::remove_file(tmp)
+    }) {
+        Ok(()) => Ok(true),
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
+fn write_then(path: &Path, bytes: &[u8], place: impl FnOnce(&Path) -> io::Result<()>) -> io::Result<()> {
     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("file");
     let tmp = path.with_file_name(format!(".{name}.{:016x}.tmp", rand::random::<u64>()));
     let write = || -> io::Result<()> {
@@ -18,7 +34,7 @@ pub fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
         let mut f = opts.open(&tmp)?;
         f.write_all(bytes)?;
         f.sync_all()?;
-        std::fs::rename(&tmp, path)
+        place(&tmp)
     };
     let done = write();
     if done.is_err() {

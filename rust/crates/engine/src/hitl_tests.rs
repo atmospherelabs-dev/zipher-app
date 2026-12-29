@@ -154,6 +154,13 @@ async fn phone_unpair_stops_the_agent_until_the_operator_acts() {
     let err = request_approval(&dir, input(1)).await.unwrap_err();
     assert!(err.to_string().contains("phone unpaired"), "{err}");
     assert!(is_paired(&dir).unwrap(), "payments must not fall back to needing no phone");
+    // Remembered without the relay, also for payments that would not have asked.
+    assert!(pairing_id(&dir).unwrap().is_none());
+    let threshold_only = crate::policy::SpendingPolicy { approve_every_payment: false, ..crate::policy::SpendingPolicy::cautious() };
+    crate::policy::save_policy(&dir, &threshold_only).unwrap();
+    assert!(crate::policy::load_agent_policy(&dir).unwrap().ask_always);
+    pair(&dir, &relay, &route).await;
+    assert!(!crate::policy::load_agent_policy(&dir).unwrap().ask_always);
     let _ = std::fs::remove_dir_all(dir);
 }
 

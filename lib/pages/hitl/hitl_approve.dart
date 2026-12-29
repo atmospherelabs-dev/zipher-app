@@ -70,6 +70,10 @@ class _HitlApprovePageState extends State<HitlApprovePage> {
     super.dispose();
   }
 
+  /// An approval was sent but no confirmation came back. From then on this
+  /// phone cannot know whether the payment went through.
+  bool _maybeApproved = false;
+
   void _onWithdrawn() {
     if (!mounted || _stage != _Stage.review || HitlWatchService.instance.withdrawn.value != _req.approvalId) return;
     setState(() => _stage = _Stage.withdrawn);
@@ -110,12 +114,14 @@ class _HitlApprovePageState extends State<HitlApprovePage> {
                 title: 'Declined',
                 subtitle: 'Nothing was sent.',
               ),
-            _Stage.withdrawn => const HitlDone(
-                key: ValueKey('gone'),
+            _Stage.withdrawn => HitlDone(
+                key: const ValueKey('gone'),
                 icon: Icons.undo_rounded,
                 color: ZipherColors.text60,
-                title: 'No longer needed',
-                subtitle: 'Your agent withdrew this request, or it expired. Nothing was sent.',
+                title: _maybeApproved ? 'Check with your agent' : 'No longer needed',
+                subtitle: _maybeApproved
+                    ? 'Your approval may have arrived, so this payment may have been sent.'
+                    : 'Your agent withdrew this request, or it expired. Nothing was sent.',
               ),
             _ => _review(),
           },
@@ -293,9 +299,13 @@ class _HitlApprovePageState extends State<HitlApprovePage> {
       await HitlWatchService.instance.submitDecision(_req, approved: approved);
     } catch (e) {
       if (!mounted) return;
+      if (approved) _maybeApproved = true;
       HapticFeedback.heavyImpact();
       setState(() => _stage = _Stage.review);
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(hitlMessage(e))));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(approved
+              ? hitlMessage(e, fallback: 'Your approval may not have arrived. Check your connection and try again.')
+              : hitlMessage(e))));
       return;
     }
     if (!mounted) return;

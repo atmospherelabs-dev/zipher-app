@@ -68,6 +68,7 @@ pub async fn cmd_pair(cfg: &Config, agent_name: &str, relay_url: Option<&str>, n
                 session.confirm(&cfg.data_dir, &typed).await?;
                 println!();
                 println!("  Paired.");
+                println!("  If you updated Zipher, restart your agent now: a wallet server that was already running does not know about this phone and pays without asking it.");
                 if hitl::await_wake_target(&cfg.data_dir, Duration::from_secs(20)).await.unwrap_or(false) {
                     println!("  Your phone will get a notification when an approval is waiting.");
                 } else {

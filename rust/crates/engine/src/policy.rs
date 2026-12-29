@@ -179,8 +179,13 @@ pub fn load_policy_checked(data_dir: &str) -> Result<SpendingPolicy> {
 /// cannot be read is an error: it must not read as "nobody to ask".
 pub fn load_agent_policy(data_dir: &str) -> Result<SpendingPolicy> {
     let mut policy = load_policy_checked(data_dir)?;
-    policy.ask_always = crate::hitl::is_paired(data_dir)? && policy.approve_every_payment;
+    policy.ask_always = (crate::hitl::is_paired(data_dir)? && policy.approve_every_payment) || crate::hitl::phone_left(data_dir)?;
     Ok(policy)
+}
+
+/// Write the first policy. Returns false, changing nothing, if one exists.
+pub fn create_policy(data_dir: &str, policy: &SpendingPolicy) -> Result<bool> {
+    Ok(crate::private_file::create(&policy_path(data_dir), toml::to_string_pretty(policy)?.as_bytes())?)
 }
 
 pub fn save_policy(data_dir: &str, policy: &SpendingPolicy) -> Result<()> {
@@ -294,6 +299,9 @@ mod missing_policy_tests {
         assert_eq!(policy.max_per_tx, 0, "turned off on purpose");
         assert_eq!(policy.daily_limit, SpendingPolicy::cautious().daily_limit);
         assert!(policy.approve_every_payment);
+
+        assert!(!create_policy(d, &SpendingPolicy::cautious()).unwrap(), "an existing policy stays");
+        assert_eq!(load_policy_checked(d).unwrap().max_per_tx, 0);
 
         let changed = SpendingPolicy { approve_every_payment: false, ask_always: true, ..policy };
         save_policy(d, &changed).unwrap();

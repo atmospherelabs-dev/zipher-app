@@ -355,6 +355,7 @@ class HitlWatchService {
   Future<void> poll() async {
     if (_polling || _pairingJson == null) return;
     _polling = true;
+    String? pairing;
     try {
       // Startup replaces the whole screen stack when it lands on the wallet;
       // wait for that, or an approval shown now would be wiped.
@@ -363,7 +364,7 @@ class HitlWatchService {
       if (checked == null || DateTime.now().difference(checked).abs() > const Duration(minutes: 10)) {
         await _openPairing();
       }
-      final pairing = _pairingJson;
+      pairing = _pairingJson;
       if (pairing == null) return;
       final requests = await rust_engine.hitlFetchRequests(
           pairingJson: pairing, stateDir: await _dir(), useTor: _useTor);
@@ -386,6 +387,8 @@ class HitlWatchService {
         break;
       }
     } catch (e) {
+      // About a pairing that was replaced while we waited for the relay.
+      if (pairing != null && !identical(pairing, _pairingJson)) return;
       final text = e.toString();
       if (text.contains('This agent was unpaired')) {
         // Proven by the agent, so there is nothing left to ask for.

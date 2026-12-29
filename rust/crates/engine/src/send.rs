@@ -780,10 +780,18 @@ async fn build_and_broadcast(
     let server_url = engine.server_url.clone();
     let db_cipher_key = engine.db_cipher_key.clone();
     drop(engine_guard);
-    let expiry = pending
-        .fee_snapshot
-        .fresh_expiry(u32::from(pending.proposal.min_target_height()))
-        .await?;
+    let target = u32::from(pending.proposal.min_target_height());
+    let expiry = match pending.fee_snapshot.fresh_expiry(target).await {
+        Ok(expiry) => expiry,
+        Err(e) => {
+            // Nothing was signed: a reviewed payment can be confirmed again.
+            let mut lock = PENDING_SEND.lock().unwrap();
+            if only.is_some() && lock.is_none() {
+                *lock = Some(pending);
+            }
+            return Err(e);
+        }
+    };
 
     let mnemonic = bip0039::Mnemonic::<bip0039::English>::from_phrase(seed_phrase.expose_secret())
         .map_err(|_| anyhow::anyhow!("Invalid seed phrase"))?;
@@ -833,7 +841,7 @@ async fn build_and_broadcast(
     // The transaction is stored and its inputs are spent in the wallet. From
     // here every path returns an outcome carrying the txid, never a bare error.
     let txid = *txids.first();
-    info!("Transaction built: {}", txid);
+    info!("Transaction built");
     let not_accepted = |status, resubmits, detail: String| SendOutcome {
         txid: txid.to_string(),
         status,
@@ -890,7 +898,7 @@ async fn build_and_broadcast(
     ) {
         Ok(()) => true,
         Err(e) => {
-            debug!("Failed to record pending transaction {} {}: {:?}", txid, when, e);
+            debug!("Failed to record pending transaction {}: {:?}", when, e);
             false
         }
     };
@@ -924,7 +932,7 @@ async fn build_and_broadcast(
             if !save_before_broadcast {
                 resubmits = record("after broadcast");
             }
-            info!("Transaction broadcast accepted. txid={}", txid);
+            info!("Transaction broadcast accepted");
             Ok(SendOutcome {
                 txid: txid.to_string(),
                 status: BroadcastStatus::Accepted,
@@ -935,8 +943,8 @@ async fn build_and_broadcast(
         }
         Err(failure) => {
             warn!(
-                "Transaction {} stored but not accepted (resubmits={}): {}",
-                txid, resubmits, failure.message
+                "Transaction stored but not accepted (resubmits={}): {}",
+                resubmits, failure.message
             );
             Ok(SendOutcome {
                 submitted: failure.submitted,

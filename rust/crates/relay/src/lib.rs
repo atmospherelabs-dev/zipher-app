@@ -498,8 +498,10 @@ async fn revoke(State(relay): State<Relay>, Path(c): Path<String>, headers: Head
     ch.stored.wake_note = None;
     ch.pair_v1 = None;
     ch.pair_steps.clear();
+    let removed = ch.requests.len() + ch.decisions.len();
     ch.requests.clear();
     ch.decisions.clear();
+    inner.messages = inner.messages.saturating_sub(removed);
     inner.dirty = true;
     StatusCode::NO_CONTENT.into_response()
 }
@@ -643,8 +645,8 @@ async fn cancel_request(
 ) -> Response {
     let mut inner = relay.inner.lock().await;
     let Some(ch) = authed(&mut inner, &c, &headers, Side::Agent) else { return not_found() };
-    ch.requests.remove(&id);
-    ch.decisions.remove(&id);
+    let removed = ch.requests.remove(&id).is_some() as usize + ch.decisions.remove(&id).is_some() as usize;
+    inner.messages = inner.messages.saturating_sub(removed);
     StatusCode::NO_CONTENT.into_response()
 }
 

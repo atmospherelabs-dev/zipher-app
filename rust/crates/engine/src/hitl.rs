@@ -99,17 +99,17 @@ impl Mailbox<'_> {
         Ok(())
     }
 
+    fn peer_left(&self, reply: &Reply) -> bool {
+        let peer = if self.side == Side::Agent { Side::Phone } else { Side::Agent };
+        let proof = reply.json::<wire::Revoked>().ok().and_then(|r| r.proof);
+        proof.is_some_and(|p| proto::verify_unpair(&self.day, peer, &p))
+    }
+
     /// The relay says the mailbox was closed. Whether the other side did it is
     /// proven by the note it left, not by the relay's word.
     fn closed(&self, reply: &Reply) -> anyhow::Error {
-        let peer = if self.side == Side::Agent { Side::Phone } else { Side::Agent };
-        let proven = reply
-            .json::<wire::Revoked>()
-            .ok()
-            .and_then(|r| r.proof)
-            .is_some_and(|p| proto::verify_unpair(&self.day, peer, &p));
-        match (self.side, proven) {
-            (Side::Agent, true) => anyhow!("The phone unpaired this agent. Run `zipher pair` again."),
+        match (self.side, self.peer_left(reply)) {
+            (Side::Agent, true) => anyhow!(PHONE_LEFT),
             (Side::Phone, true) => anyhow!(UNPAIRED),
             _ => anyhow!("The relay closed this connection without proof that the other side unpaired. Pair again if this keeps happening."),
         }
@@ -118,6 +118,7 @@ impl Mailbox<'_> {
 
 /// The phone app looks for this exact text to clear its pairing.
 const UNPAIRED: &str = "This agent was unpaired.";
+const PHONE_LEFT: &str = "The phone unpaired this agent. Run `zipher pair` to pair again, or `zipher unpair` to go without a phone.";
 
 /// Create a mailbox, doing as much work as the relay asks for.
 async fn register(
@@ -181,6 +182,10 @@ struct Pairing {
     /// Where the phone asked to be woken, if it did.
     #[serde(default)]
     wake: Option<wire::WakeTarget>,
+    /// The phone unpaired, with proof. Kept until the operator pairs or unpairs,
+    /// so payments stay blocked instead of falling back to needing no phone.
+    #[serde(default)]
+    closed: bool,
 }
 
 impl Drop for Pairing {
@@ -280,6 +285,9 @@ impl Paired {
 fn paired(data_dir: &str) -> Result<Paired> {
     let _lock = lock_state(data_dir)?;
     let mut pairing = load_state(data_dir)?.ok_or_else(|| anyhow!("No phone is paired. Run `zipher pair` first."))?;
+    if pairing.closed {
+        bail!(PHONE_LEFT);
+    }
     let mut chain = pairing.chain()?;
     if chain.advance_to(proto::oldest_open_epoch(now_unix()))? {
         pairing.epoch = chain.epoch();
@@ -290,16 +298,32 @@ fn paired(data_dir: &str) -> Result<Paired> {
     pairing.open()
 }
 
-/// Remember where to wake the phone, unless it was paired anew meanwhile.
-fn remember_wake(data_dir: &str, p: &Paired, wake: &Option<wire::WakeTarget>) -> Result<()> {
+/// Change the saved pairing `p`, unless the phone was paired anew meanwhile.
+fn update(data_dir: &str, p: &Paired, change: impl FnOnce(&mut Pairing)) -> Result<()> {
     let _lock = lock_state(data_dir)?;
-    if let Some(mut pairing) = load_state(data_dir)? {
-        if pairing.phone_signing == b64(&p.phone_signing) && pairing.wake != *wake {
-            pairing.wake = wake.clone();
-            save_state(data_dir, Some(pairing))?;
-        }
+    if let Some(mut pairing) = load_state(data_dir)?.filter(|now| now.phone_signing == b64(&p.phone_signing)) {
+        change(&mut pairing);
+        save_state(data_dir, Some(pairing))?;
     }
     Ok(())
+}
+
+/// Remember where to wake the phone.
+fn remember_wake(data_dir: &str, p: &Paired, wake: &Option<wire::WakeTarget>) -> Result<()> {
+    if p.wake == *wake {
+        return Ok(());
+    }
+    update(data_dir, p, |pairing| pairing.wake = wake.clone())
+}
+
+/// The relay says the mailbox is closed: remember it if the phone did that.
+fn agent_closed(data_dir: &str, p: &Paired, mailbox: &Mailbox<'_>, reply: &Reply) -> anyhow::Error {
+    if mailbox.peer_left(reply) {
+        if let Err(e) = update(data_dir, p, |pairing| pairing.closed = true) {
+            return e;
+        }
+    }
+    mailbox.closed(reply)
 }
 
 /// Public summary of the agent's pairing state. Contains no secrets.
@@ -327,6 +351,18 @@ pub fn status(data_dir: &str) -> Result<HitlStatus> {
 /// no phone to ask.
 pub fn is_paired(data_dir: &str) -> Result<bool> {
     Ok(load_state(data_dir)?.is_some())
+}
+
+/// Whether the paired phone ended the pairing. Nothing may be paid until the
+/// operator decides how to go on.
+pub fn phone_left(data_dir: &str) -> Result<bool> {
+    Ok(load_state(data_dir)?.is_some_and(|p| p.closed))
+}
+
+/// Names the current pairing. An approval counts only while the phone that
+/// gave it is still the paired one.
+pub fn pairing_id(data_dir: &str) -> Result<Option<String>> {
+    Ok(load_state(data_dir)?.filter(|p| !p.closed).map(|p| p.phone_signing.clone()))
 }
 
 // ---------------------------------------------------------------------------
@@ -464,10 +500,6 @@ impl PairingSession {
 
     async fn send<T: Serialize>(&self, stage: &str, message: &T) -> Result<()> {
         let r = self.net.post_again(&pair_url(&self.offer, stage), &self.tokens.agent, pair_step(message)?).await?;
-        Self::accepted(&r)
-    }
-
-    fn accepted(r: &Reply) -> Result<()> {
         match r.status {
             201 => Ok(()),
             404 => bail!("The pairing code expired. Run `zipher pair` again."),
@@ -483,7 +515,7 @@ impl PairingSession {
     }
 
     /// The operator typed the code their phone shows: save the pairing and
-    /// tell the phone. If the relay refuses to pass that on, nothing changes.
+    /// tell the phone.
     pub async fn confirm(&self, data_dir: &str, typed: &str) -> Result<()> {
         if !self.code_matches(typed).await {
             bail!("That is not the code of the phone that answered.");
@@ -505,40 +537,24 @@ impl PairingSession {
             paired_at: now_unix(),
             tor: self.tor,
             wake: None,
+            closed: false,
         };
-        let before = {
+        let old = {
             let _lock = lock_state(data_dir)?;
-            let before = std::fs::read(state_path(data_dir)).ok().map(Zeroizing::new);
-            save_state(data_dir, Some(new.clone()))?;
-            before
+            let old = load_state(data_dir).ok().flatten();
+            save_state(data_dir, Some(new))?;
+            old
         };
-        let result = pair_step(&p.result(true))?;
-        let reply = match self.net.post_again(&pair_url(&self.offer, "result"), &self.tokens.agent, result).await {
-            Ok(reply) => reply,
-            // The phone may or may not have been told. Going back to the old
-            // pairing could leave the two sides on different ones.
-            Err(e) => {
-                *step = Step::Done;
-                return Err(e.context(
-                    "The relay stopped answering at the last step. If your phone says it is paired, you are done. If not, run `zipher pair` again; until then payments that need approval stay blocked",
-                ));
-            }
-        };
-        if let Err(e) = Self::accepted(&reply) {
-            let _lock = lock_state(data_dir)?;
-            match &before {
-                Some(bytes) => crate::private_file::replace(&state_path(data_dir), bytes)?,
-                None => std::fs::remove_file(state_path(data_dir))?,
-            }
-            return Err(e.context("The phone could not be told, so nothing was changed. Run `zipher pair` again"));
-        }
+        // From here the phone may have been told, whatever the relay answers.
+        // Going back could leave the owner's phone saying "paired" while the
+        // agent pays without asking it, so the new pairing stays.
+        let told = self.send("result", &p.result(true)).await;
         *step = Step::Done;
         drop(step);
-        // An older pairing that can still be read is closed for good.
-        let old = before.and_then(|b| serde_json::from_slice::<AgentState>(&b).ok()).and_then(|s| s.pairing);
         if let Some(Ok(old)) = old.map(|p| p.open()) {
             let _ = revoke_days(&old.route(data_dir), &old.chain, Side::Agent).await;
         }
+        told.context("The relay failed at the last step. If your phone says it is paired, you are done. If not, run `zipher pair` again; until then payments that need approval stay blocked")?;
         tracing::info!("[HITL] Paired with phone");
         Ok(())
     }
@@ -670,7 +686,7 @@ pub async fn request_approval(data_dir: &str, input: ApprovalInput<'_>) -> Resul
         // 409: an earlier attempt arrived but its reply was lost. The id is
         // random, so it cannot be anyone else's.
         201 | 409 => {}
-        410 => return Err(mailbox.closed(&r)),
+        410 => return Err(agent_closed(data_dir, &p, &mailbox, &r)),
         429 => bail!("Too many approval requests are open. Wait for them to expire."),
         400 => bail!("The relay refused the approval request. Check that this computer's date and time are right."),
         s => bail!("Relay refused the approval request ({s})"),
@@ -712,7 +728,7 @@ pub async fn check_approval(data_dir: &str, req: &ApprovalRequest) -> Result<App
         200 => {}
         204 => return Ok(ApprovalOutcome::Pending),
         404 => return Ok(ApprovalOutcome::Expired),
-        410 => return Err(mailbox.closed(&r)),
+        410 => return Err(agent_closed(data_dir, &p, &mailbox, &r)),
         s => bail!("Relay returned {s}"),
     }
     let decision = r

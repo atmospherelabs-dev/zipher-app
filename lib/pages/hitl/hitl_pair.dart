@@ -226,8 +226,8 @@ class _HitlPairPageState extends State<HitlPairPage> {
         content: Text(hitlMessage(e, fallback: 'Couldn’t pair. Check your connection and try again.'))));
   }
 
-  /// The last step happens on the computer: the operator types "y" only if
-  /// types it there. If someone else scanned the pairing code first,
+  /// The last step happens on the computer: this phone shows the code and
+  /// the operator types it there. If someone else scanned the pairing code first,
   /// the codes differ and the agent refuses that phone.
   Widget _confirmOnComputer(String code) {
     return Column(

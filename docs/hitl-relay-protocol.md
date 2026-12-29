@@ -150,7 +150,12 @@ request that the agent withdrew.
 
 An unpaired mailbox holds a note sealed by the side that left. The other side
 forgets its pairing only when that note is genuine. A relay that merely answers
-410 causes a warning.
+410 causes a warning. The agent remembers a genuine note: all its payments stay
+blocked until the operator pairs again or runs `zipher unpair`. An approval counts
+only while the phone that gave it is still paired.
+
+A wallet server from before version 2 does not understand the new pairing and
+acts as if no phone were paired. Restart it after updating.
 
 ## Metadata
 
@@ -177,7 +182,9 @@ checking that day. The agent attaches it to each request so the relay can send
 an alert that says only that an approval is waiting. The relay uses the token
 for that alert and does not store it. With push on, the relay can still
 recognise the same token on different days, and Apple sees when alerts arrive.
-Leave push off to avoid both.
+Leave push off to avoid both. The agent keeps using the last token it was given.
+After you turn notifications off it stops at the first request made on a day
+Zipher was opened, so one more alert can still go out.
 
 Relay flags: `--apns-key AuthKey.p8 --apns-key-id ID --apns-team-id ID
 [--apns-topic dev.atmospherelabs.zipher]`. Without them phones see requests

@@ -36,7 +36,7 @@ class _HitlAgentPageState extends State<HitlAgentPage> {
         title: const Text('Unpair this agent?'),
         content: Text(
             '${svc.agentName ?? 'The agent'} will no longer be able to ask for approvals. '
-            'Its payments are refused until you run zipher pair or zipher unpair on your computer.'),
+            'Once it notices, its payments are refused until you run zipher pair or zipher unpair on your computer.'),
         actions: [
           TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Cancel')),
           TextButton(

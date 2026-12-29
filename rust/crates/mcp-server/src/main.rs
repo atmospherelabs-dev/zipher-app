@@ -350,9 +350,10 @@ struct ReviewedSend {
     /// paired phone. confirm_send signs only after the phone's signed approval
     /// of exactly this request verifies.
     approval: Option<zipher_engine::hitl::ApprovalRequest>,
-    /// The phone's approval of `approval` was verified. Kept so that a retry
-    /// after a network failure does not depend on the relay again.
-    approved: bool,
+    /// Set once the phone's approval of `approval` was verified: which pairing
+    /// gave it. Kept so that a retry after a network failure does not depend on
+    /// the relay again; void once another phone is paired.
+    approved: Option<String>,
     /// The wallet's own proposal this review is about; nothing else is signed.
     revision: u64,
     /// Set by pay_invoice. confirm_send re-reads the invoice and signs only if
@@ -380,7 +381,18 @@ impl ZipherMcpServer {
     async fn drop_reviewed(&self) {
         if let Some(old) = self.reviewed_send.lock().await.take() {
             zipher_engine::send::drop_pending_send(old.revision);
-            self.withdraw_request(old.approval);
+            // Once answered, the request is off the phone. Withdrawing it then
+            // would let the relay tell a yes from a no by the timing.
+            if old.approved.is_none() {
+                self.withdraw_request(old.approval);
+            }
+        }
+    }
+
+    /// Like `drop_reviewed`, after the phone answered or the request expired.
+    async fn drop_answered(&self) {
+        if let Some(old) = self.reviewed_send.lock().await.take() {
+            zipher_engine::send::drop_pending_send(old.revision);
         }
     }
 
@@ -399,7 +411,7 @@ impl ZipherMcpServer {
         amount: u64, fee: u64, context_id: &Option<String>) -> Result<String> {
         self.sign_and_send(seed, &ReviewedSend {
             id: String::new(), address: address.into(), amount, fee,
-            context_id: context_id.clone(), approval: None, approved: false, invoice: None,
+            context_id: context_id.clone(), approval: None, approved: None, invoice: None,
             revision: zipher_engine::send::pending_revision().ok_or_else(|| anyhow::anyhow!("No pending proposal"))?,
         }).await
     }
@@ -410,7 +422,10 @@ impl ZipherMcpServer {
     /// approval must also still be current, as network checks come in between.
     fn reserve_reviewed(&self, send: &ReviewedSend) -> Result<i64> {
         let mut policy = zipher_engine::policy::load_agent_policy(&self.data_dir)?;
-        if let Some(approval) = send.approval.as_ref().filter(|_| send.approved) {
+        if let (Some(approval), Some(phone)) = (&send.approval, &send.approved) {
+            if zipher_engine::hitl::pairing_id(&self.data_dir)?.as_ref() != Some(phone) {
+                anyhow::bail!("INVALID_PROPOSAL: the phone that approved this is no longer paired; nothing was sent. Propose the payment again.");
+            }
             if unix_now() > approval.expires_at {
                 anyhow::bail!("INVALID_PROPOSAL: the phone approval expired before signing; nothing was sent. Propose the payment again.");
             }
@@ -454,7 +469,7 @@ impl ZipherMcpServer {
             Err(e) => { release(); return Err(e); }
         };
         if let Some(detail) = &outcome.detail {
-            tracing::warn!("Transaction {} not accepted: {detail}", outcome.txid);
+            tracing::warn!("Transaction not accepted: {detail}");
         }
         if !outcome.submitted && !outcome.resubmits {
             release();
@@ -591,7 +606,12 @@ impl ZipherMcpServer {
         };
         // Shown on the owner's phone, as the shop's own words.
         let shop = match (&request.merchant.name, &request.merchant.origin) {
-            (Some(name), Some(origin)) => Some(format!("{name} ({origin})")),
+            // A long name must not push the shop's web address out of sight.
+            (Some(name), Some(origin)) => {
+                let origin = zipher_engine::hitl::shop_text(origin, 60).unwrap_or_default();
+                let name = zipher_engine::hitl::shop_text(name, 93 - origin.len()).unwrap_or_default();
+                Some(format!("{name} ({origin})"))
+            }
             (name, origin) => name.clone().or_else(|| origin.clone()),
         };
         let purchase = zipher_engine::hitl::Purchase {
@@ -734,7 +754,7 @@ impl ZipherMcpServer {
                     address: params.address.clone(), amount: send_amount, fee,
                     context_id: params.context_id.clone(),
                     approval,
-                    approved: false,
+                    approved: None,
                     revision,
                     invoice,
                 });
@@ -857,8 +877,12 @@ impl ZipherMcpServer {
                 return err_code_response(INVALID_PROPOSAL, &format!("Invoice no longer payable as reviewed; nothing was sent. {reason}"));
             }
         }
-        if let Some(request) = held.approval.as_ref().filter(|_| !held.approved) {
+        if let Some(request) = held.approval.as_ref().filter(|_| held.approved.is_none()) {
             use zipher_engine::hitl::ApprovalOutcome as O;
+            // Read before checking, so a phone paired meanwhile is not credited.
+            let phone = match zipher_engine::hitl::pairing_id(&self.data_dir) {
+                Ok(id) => id, Err(e) => return err_response(&e),
+            };
             let outcome = match zipher_engine::hitl::check_approval(&self.data_dir, request).await {
                 Ok(o) => o,
                 // Relay unreachable: keep the proposal so the agent can retry.
@@ -867,7 +891,7 @@ impl ZipherMcpServer {
             let (code, reason) = match outcome {
                 O::Approved => {
                     if let Some(p) = self.reviewed_send.lock().await.as_mut().filter(|p| p.id == held.id) {
-                        p.approved = true;
+                        p.approved = phone;
                     }
                     (SUCCESS, "")
                 }
@@ -879,7 +903,7 @@ impl ZipherMcpServer {
                 O::Invalid => (INVALID_PROPOSAL, "The answer could not be verified as the owner's for this payment. Nothing was sent. The owner should check that the phone's date and time are right; if it happens again, pair the phone again."),
             };
             if code != SUCCESS {
-                self.drop_reviewed().await;
+                self.drop_answered().await;
                 zipher_engine::audit::log_event(
                     &self.data_dir, "confirm_send", Some(&held.address),
                     Some(held.amount), Some(held.fee), held.context_id.as_deref(),
@@ -887,14 +911,6 @@ impl ZipherMcpServer {
                 ).ok();
                 return err_code_response(code, reason);
             }
-        }
-        // A server that cannot be reached now may be in a moment: the proposal
-        // and its approval stay while the wallet still holds them.
-        if let Err(e) = zipher_engine::send::preflight_confirm_send().await {
-            if zipher_engine::send::pending_revision() != Some(held.revision) {
-                self.drop_reviewed().await;
-            }
-            return err_response(&e);
         }
         let reviewed = {
             let mut pending = self.reviewed_send.lock().await;
@@ -905,7 +921,11 @@ impl ZipherMcpServer {
             pending.take().expect("matched pending proposal")
         };
         let signed = self.sign_and_send(&seed_str, &reviewed).await;
-        self.withdraw_request(reviewed.approval.clone());
+        // A server that cannot be reached now may be in a moment: while the
+        // wallet still holds the unsigned payment, it and its approval stay.
+        if signed.is_err() && zipher_engine::send::pending_revision() == Some(reviewed.revision) {
+            *self.reviewed_send.lock().await = Some(reviewed.clone());
+        }
         match signed {
             Ok(txid) => {
                 zipher_engine::policy::record_confirm();
@@ -1464,7 +1484,11 @@ impl ZipherMcpServer {
                 Some(amount), None, params.context_id.as_deref(),
                 None, Some(&violation.to_string()),
             ).ok();
-            return err_code_response(POLICY_EXCEEDED, &violation.to_string());
+            let code = match violation {
+                zipher_engine::policy::PolicyViolation::ApprovalRequired { .. } => APPROVAL_REQUIRED,
+                _ => POLICY_EXCEEDED,
+            };
+            return err_code_response(code, &violation.to_string());
         }
         if let Err(violation) = zipher_engine::policy::check_rate_limit(&policy) {
             return err_code_response(POLICY_EXCEEDED, &violation.to_string());
@@ -2209,7 +2233,7 @@ mod security_tests {
         })).unwrap());
         let mut send = ReviewedSend {
             id: "p".into(), address: "u1shop".into(), amount: 700_006, fee: 10_000, context_id: None,
-            approval: None, approved: false, revision: 0,
+            approval: None, approved: None, revision: 0,
             invoice: Some(zipher_engine::cipherpay::InvoicePayment {
                 invoice_id: ID.into(), address: "u1shop".into(), amount_zatoshis: 700_006,
                 memo: "CP-AB12CD34".into(), platform_fee_not_sent_zatoshis: 0,
@@ -2218,7 +2242,9 @@ mod security_tests {
         let refused = |s: &ReviewedSend| err_response(&server.reserve_reviewed(s).unwrap_err());
         assert!(refused(&send).contains(APPROVAL_REQUIRED));
         send.approval = approval(1);
-        send.approved = true;
+        std::fs::write(dir.join("hitl.json"), r#"{"version":2,"pairing":{"relay_url":"https://r.example","agent_name":"a",
+            "agent_public":"","phone_signing":"phone","epoch":1,"chain_key":"","paired_at":1,"tor":true}}"#).unwrap();
+        send.approved = Some("phone".into());
         assert!(refused(&send).contains("approval expired"));
         send.approval = approval(unix_now() + 60);
         policy(600_000);
@@ -2274,7 +2300,7 @@ mod security_tests {
         let dir = std::env::temp_dir().join(format!("zipher-mcp-test-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let held = ReviewedSend {
-            id: "p".into(), address: address.clone(), amount: 1_000, fee: 10_000, context_id: None, approval: None, approved: false, revision: 0,
+            id: "p".into(), address: address.clone(), amount: 1_000, fee: 10_000, context_id: None, approval: None, approved: None, revision: 0,
             invoice: Some(zipher_engine::cipherpay::InvoicePayment {
                 invoice_id: ID.into(), address: address.clone(), amount_zatoshis: 1_000,
                 memo: "CP-AB12CD34".into(), platform_fee_not_sent_zatoshis: 0,
@@ -2317,7 +2343,7 @@ mod security_tests {
             network: Network::MainNetwork,
             seed_source: Arc::new(SeedSource::None),
             reviewed_send: Arc::new(tokio::sync::Mutex::new(Some(ReviewedSend {
-                id: "proposal-b".into(), address: "b".into(), amount: 10, fee: 1, context_id: None, approval: None, approved: false, revision: 0,
+                id: "proposal-b".into(), address: "b".into(), amount: 10, fee: 1, context_id: None, approval: None, approved: None, revision: 0,
                 invoice: None,
             }))),
         };
@@ -2366,7 +2392,7 @@ mod security_tests {
             seed_source: Arc::new(SeedSource::None),
             reviewed_send: Arc::new(tokio::sync::Mutex::new(Some(ReviewedSend {
                 id: "p".into(), address: "u1merchant".into(), amount: req.amount, fee: 10_000,
-                context_id: None, approval: Some(req), approved: false, revision: 0, invoice: None,
+                context_id: None, approval: Some(req), approved: None, revision: 0, invoice: None,
             }))),
         };
         let confirm = |s: &ZipherMcpServer| {
@@ -2427,7 +2453,7 @@ mod security_tests {
             reviewed_send: Arc::new(tokio::sync::Mutex::new(None)),
         };
         let send = |approved: bool| ReviewedSend {
-            id: "p".into(), address: "u1shop".into(), amount: 5, fee: 5, context_id: None, approved, revision: 0, invoice: None,
+            id: "p".into(), address: "u1shop".into(), amount: 5, fee: 5, context_id: None, approved: approved.then(String::new), revision: 0, invoice: None,
             approval: approved.then(|| serde_json::from_value(serde_json::json!({
                 "approval_id": "a", "network": "main", "address": "u1shop", "amount": 5, "fee": 5, "memo": null,
                 "context_id": null, "tool": "propose_send", "created_at": 0, "expires_at": unix_now() + 60,
@@ -2440,9 +2466,13 @@ mod security_tests {
             "agent_public":"","phone_signing":"","epoch":1,"chain_key":"","paired_at":1,"tor":true}}"#).unwrap();
         assert!(err_response(&server.reserve_reviewed(&send(false)).unwrap_err()).contains(APPROVAL_REQUIRED));
         let mut unverified = send(true);
-        unverified.approved = false;
+        unverified.approved = None;
         assert!(server.reserve_reviewed(&unverified).is_err(), "asking is not approval");
         server.reserve_reviewed(&send(true)).unwrap();
+        // Another phone was paired after this one approved.
+        let mut replaced = send(true);
+        replaced.approved = Some("earlier phone".into());
+        assert!(server.reserve_reviewed(&replaced).unwrap_err().to_string().contains("no longer paired"));
         // A damaged pairing stops payments instead of lifting the rule.
         let paired = std::fs::read(dir.join("hitl.json")).unwrap();
         std::fs::write(dir.join("hitl.json"), "{").unwrap();
@@ -2476,7 +2506,7 @@ mod security_tests {
             network: Network::MainNetwork,
             seed_source: Arc::new(SeedSource::None),
             reviewed_send: Arc::new(tokio::sync::Mutex::new(Some(ReviewedSend {
-                id: "preserved-proposal".into(), address: "fixture".into(), amount: 1, fee: 1, context_id: None, approval: None, approved: false, revision: 0,
+                id: "preserved-proposal".into(), address: "fixture".into(), amount: 1, fee: 1, context_id: None, approval: None, approved: None, revision: 0,
                 invoice: None,
             }))),
         };
