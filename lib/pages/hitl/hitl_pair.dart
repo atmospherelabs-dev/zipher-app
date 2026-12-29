@@ -97,7 +97,7 @@ class _HitlPairPageState extends State<HitlPairPage> {
         HitlCard(
           padding: const EdgeInsets.symmetric(vertical: ZipherSpacing.lg, horizontal: ZipherSpacing.md),
           child: Column(children: [
-            const Text('Pairing code',
+            const Text('Is this your computer?',
                 style: TextStyle(color: ZipherColors.text40, fontSize: 13, fontWeight: FontWeight.w500)),
             const Gap(ZipherSpacing.sm),
             Text('${code.substring(0, 3)} ${code.substring(3)}',
@@ -109,7 +109,7 @@ class _HitlPairPageState extends State<HitlPairPage> {
                     fontFamilyFallback: hitlMonoFallback,
                     letterSpacing: 2)),
             const Gap(ZipherSpacing.sm),
-            const Text('Make sure this matches the code on your computer.',
+            const Text('Your computer shows the same check code.',
                 textAlign: TextAlign.center, style: TextStyle(color: ZipherColors.text60, fontSize: 14)),
           ]),
         ),
@@ -227,7 +227,7 @@ class _HitlPairPageState extends State<HitlPairPage> {
   }
 
   /// The last step happens on the computer: the operator types "y" only if
-  /// it shows this same code. If someone else scanned the pairing code first,
+  /// types it there. If someone else scanned the pairing code first,
   /// the codes differ and the agent refuses that phone.
   Widget _confirmOnComputer(String code) {
     return Column(
@@ -244,7 +244,7 @@ class _HitlPairPageState extends State<HitlPairPage> {
                   textAlign: TextAlign.center,
                   style: TextStyle(color: ZipherColors.text90, fontSize: 20, fontWeight: FontWeight.w700)),
               const Gap(6),
-              const Text('Your terminal is asking whether this phone shows the same code.',
+              const Text('Type this code in the terminal where you ran zipher pair.',
                   textAlign: TextAlign.center,
                   style: TextStyle(color: ZipherColors.text60, fontSize: 15, height: 1.4)),
               const Gap(ZipherSpacing.xl),
@@ -260,7 +260,7 @@ class _HitlPairPageState extends State<HitlPairPage> {
                           fontFamilyFallback: hitlMonoFallback,
                           letterSpacing: 2)),
                   const Gap(ZipherSpacing.sm),
-                  const Text('Type y only if your computer shows this code. If it shows another one, someone else is trying to pair.',
+                  const Text('If your computer doesn’t accept it, someone else is trying to pair. Cancel and start again.',
                       textAlign: TextAlign.center, style: TextStyle(color: ZipherColors.text60, fontSize: 14)),
                 ]),
               ),

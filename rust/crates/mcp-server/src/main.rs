@@ -876,7 +876,7 @@ impl ZipherMcpServer {
                 }
                 O::Rejected => (APPROVAL_REJECTED, "The owner rejected this payment on their phone."),
                 O::Expired => (APPROVAL_REJECTED, "The approval request expired. Propose the send again if it is still needed."),
-                O::Invalid => (INVALID_PROPOSAL, "The answer was not signed by the owner's phone for this payment. Nothing was sent. If it happens again, the owner should pair their phone again."),
+                O::Invalid => (INVALID_PROPOSAL, "The answer could not be verified as the owner's for this payment. Nothing was sent. The owner should check that the phone's date and time are right; if it happens again, pair the phone again."),
             };
             if code != SUCCESS {
                 self.drop_reviewed().await;
@@ -2350,8 +2350,9 @@ mod security_tests {
                 tokio::time::sleep(std::time::Duration::from_millis(100)).await;
             }
         });
-        session.confirm(&data_dir).await.unwrap();
-        let phone = zipher_engine::hitl::phone_finish_pairing(&staged.unwrap(), &route).await.unwrap().unwrap();
+        let staged = staged.unwrap();
+        session.confirm(&data_dir, &staged.code).await.unwrap();
+        let phone = zipher_engine::hitl::phone_finish_pairing(&staged, &route).await.unwrap().unwrap();
 
         let ask = |amount| zipher_engine::hitl::request_approval(&data_dir, zipher_engine::hitl::ApprovalInput {
             network: "main", address: "u1merchant", amount, fee: 10_000, memo: None, context_id: None, tool: "propose_send",

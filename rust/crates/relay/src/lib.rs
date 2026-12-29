@@ -35,6 +35,9 @@ pub const MAX_OPEN_REQUESTS: usize = 8;
 const MAX_MESSAGES: usize = 2 * MAX_OPEN_REQUESTS;
 /// Messages held in memory across all mailboxes.
 const MAX_ALL_MESSAGES: usize = 20_000;
+/// Beyond that, and up to this many, only mailboxes that hold nothing may post:
+/// whoever fills many mailboxes cannot stop someone's single request.
+const MAX_FIRST_MESSAGES: usize = 40_000;
 pub const MAX_CHANNELS: usize = 100_000;
 pub const UNPAIRED_TTL: Duration = Duration::from_secs(600);
 /// Registrations a minute before the relay asks for more work. Each doubling
@@ -48,8 +51,8 @@ pub const UNUSED_TTL: Duration = Duration::from_secs(3600);
 pub const MIN_REQUEST_TTL_SECS: u64 = 60;
 /// At most one wake-up push per mailbox in this window.
 pub const PUSH_INTERVAL: Duration = Duration::from_secs(30);
-/// A mailbox serves one day, so nobody returns to it after this long idle.
-pub const IDLE_TTL: Duration = Duration::from_secs(26 * 3600);
+/// A mailbox serves one day, so none is kept longer than this, used or not.
+pub const DAY_TTL: Duration = Duration::from_secs(26 * 3600);
 /// v1 phones prepare a week of mailboxes ahead with their wake-up target.
 pub const PREPARED_TTL: Duration = Duration::from_secs(9 * 86_400);
 /// Revoked mailboxes answer 410 for this long, so a phone learns it was unpaired.
@@ -152,24 +155,33 @@ impl Inner {
             self.window_start = Instant::now();
         }
         let load = self.registrations.max(self.last_window) / CALM_REGISTRATIONS;
-        (REGISTER_POW_BITS + (u32::BITS - load.leading_zeros())).min(MAX_POW_BITS)
+        // Filling the relay slowly gets more expensive too: 2 bits for each
+        // quarter of it in use beyond the first.
+        let quarters = (4 * self.channels.len() / MAX_CHANNELS).max(4 * self.messages / MAX_ALL_MESSAGES);
+        let fill = 2 * quarters.min(4).saturating_sub(1) as u32;
+        (REGISTER_POW_BITS + (u32::BITS - load.leading_zeros()) + fill).min(MAX_POW_BITS)
     }
 
-    /// Free a place when full: an empty mailbox first, since its owner simply
-    /// registers it again, then the oldest unpairing record.
+    /// Free a place when full: a mailbox that never held anything first, then
+    /// one holding no message now, since its owner simply registers it again,
+    /// then the oldest unpairing record.
     fn make_room(&mut self) -> bool {
         if self.channels.len() < MAX_CHANNELS {
             return true;
         }
-        let oldest = |revoked: bool| {
-            self.channels
-                .iter()
-                .filter(|(_, c)| if revoked { c.stored.revoked_at.is_some() } else { !c.carried && c.stored.revoked_at.is_none() })
-                .min_by_key(|(_, c)| c.last_active)
-                .map(|(id, _)| *id)
+        let spare = |c: &Channel| match c.stored.revoked_at {
+            Some(_) => Some(2),
+            None if !c.carried => Some(0),
+            None if c.requests.is_empty() && c.decisions.is_empty() => Some(1),
+            None => None,
         };
-        match oldest(false).or_else(|| oldest(true)) {
-            Some(id) => {
+        let found = self
+            .channels
+            .iter()
+            .filter_map(|(id, c)| Some(((spare(c)?, c.last_active), *id)))
+            .min_by_key(|(rank, _)| *rank);
+        match found {
+            Some((_, id)) => {
                 self.channels.remove(&id);
                 self.dirty = true;
                 true
@@ -303,9 +315,9 @@ impl Relay {
         inner.channels.retain(|_, c| match c.stored.revoked_at {
             Some(at) => now < at + REVOKED_TTL_SECS,
             None if !c.stored.paired => c.created.elapsed() < UNPAIRED_TTL,
-            None if c.stored.push.is_some() => c.last_active.elapsed() < PREPARED_TTL,
+            None if c.stored.push.is_some() => c.created.elapsed() < PREPARED_TTL,
             None if !c.used => c.created.elapsed() < UNUSED_TTL,
-            None => c.last_active.elapsed() < IDLE_TTL,
+            None => c.created.elapsed() < DAY_TTL,
         });
         let mut messages = 0;
         for c in inner.channels.values_mut() {
@@ -509,7 +521,7 @@ async fn post_request(
         return err(StatusCode::BAD_REQUEST, "invalid request");
     }
     let mut inner = relay.inner.lock().await;
-    let full = inner.messages >= MAX_ALL_MESSAGES;
+    let (full, crowded) = (inner.messages >= MAX_FIRST_MESSAGES, inner.messages >= MAX_ALL_MESSAGES);
     let Some(ch) = authed(&mut inner, &c, &headers, Side::Agent) else { return not_found() };
     if ch.stored.revoked_at.is_some() {
         return gone(ch);
@@ -522,7 +534,8 @@ async fn post_request(
         return err(StatusCode::CONFLICT, "duplicate approval id");
     }
     ch.decisions.retain(|_, (_, exp)| *exp >= now);
-    if full || ch.requests.len() >= MAX_OPEN_REQUESTS || ch.requests.len() + ch.decisions.len() >= MAX_MESSAGES {
+    let held = ch.requests.len() + ch.decisions.len();
+    if full || (crowded && held > 0) || ch.requests.len() >= MAX_OPEN_REQUESTS || held >= MAX_MESSAGES {
         return err(StatusCode::TOO_MANY_REQUESTS, "too many open requests");
     }
     let expires_at = body.expires_at;
@@ -881,7 +894,7 @@ mod tests {
         assert_eq!(st, StatusCode::OK);
         assert_eq!(open_wake(&s.day, &serde_json::from_value(got).unwrap()).unwrap(), target);
         let id = s.day.channel_id;
-        s.relay.inner.lock().await.channels.get_mut(&id).unwrap().last_active -= IDLE_TTL;
+        s.relay.inner.lock().await.channels.get_mut(&id).unwrap().created -= DAY_TTL;
         s.relay.sweep().await;
         assert!(!s.relay.inner.lock().await.channels.contains_key(&id));
     }
@@ -915,6 +928,15 @@ mod tests {
         assert!(inner.make_room());
         assert_eq!(inner.channels.len(), MAX_CHANNELS - 1);
         assert!(inner.channels.contains_key(&busy));
+        // Mailboxes kept alive with a note alone make room as well.
+        inner.channels.values_mut().for_each(|c| c.carried = true);
+        inner.channels.insert([255; 16], Channel::new(stored.clone(), false));
+        assert_eq!(inner.work_bits(), REGISTER_POW_BITS + 6, "a full relay asks for more work");
+        assert!(inner.make_room() && inner.channels.len() == MAX_CHANNELS - 1);
+        inner.channels.insert([254; 16], Channel::new(stored.clone(), false));
+        inner.channels.values_mut().for_each(|c| c.carried = true);
+        assert!(inner.make_room() && inner.channels.len() == MAX_CHANNELS - 1);
+        inner.channels.clear();
         drop(inner);
 
         // A client that did too little work is told how much is needed.
@@ -964,7 +986,15 @@ mod tests {
         let big = serde_json::json!({"approval_id": new_approval_id(), "expires_at": now + 60, "sealed": big});
         assert_eq!(call(&s.app, "POST", &req_path, Some(&day.agent_token), Some(big)).await.0, StatusCode::BAD_REQUEST);
 
-        for _ in 0..MAX_OPEN_REQUESTS {
+        // A crowded relay still takes a first request, and only a first one.
+        s.relay.inner.lock().await.messages = MAX_ALL_MESSAGES;
+        for expected in [StatusCode::CREATED, StatusCode::TOO_MANY_REQUESTS] {
+            let one = serde_json::json!({"approval_id": new_approval_id(), "expires_at": now + 60, "sealed": sealed});
+            assert_eq!(call(&s.app, "POST", &req_path, Some(&day.agent_token), Some(one)).await.0, expected);
+        }
+        s.relay.sweep().await;
+
+        for _ in 1..MAX_OPEN_REQUESTS {
             let ok = serde_json::json!({"approval_id": new_approval_id(), "expires_at": now + 60, "sealed": sealed});
             assert_eq!(call(&s.app, "POST", &req_path, Some(&day.agent_token), Some(ok)).await.0, StatusCode::CREATED);
         }

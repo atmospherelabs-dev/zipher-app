@@ -34,21 +34,21 @@ async fn answered(dir: &str, relay: &str, route: &PhoneRoute<'_>) -> (PairingSes
     let uri = session.start.uri.clone();
     let poll = async {
         loop {
-            if let PairingProgress::Confirm { code } = session.poll().await.unwrap() {
-                break code;
+            if let PairingProgress::Confirm = session.poll().await.unwrap() {
+                break;
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
     };
-    let (staged, code) = tokio::join!(phone_begin_pairing(&uri, route), poll);
+    let (staged, ()) = tokio::join!(phone_begin_pairing(&uri, route), poll);
     let staged = staged.unwrap();
-    assert_eq!(staged.code, code);
+    assert!(session.code_matches(&staged.code).await);
     (session, staged)
 }
 
 async fn pair(dir: &str, relay: &str, route: &PhoneRoute<'_>) -> PhonePairing {
     let (session, staged) = answered(dir, relay, route).await;
-    session.confirm(dir).await.unwrap();
+    session.confirm(dir, &staged.code).await.unwrap();
     phone_finish_pairing(&staged, route).await.unwrap().expect("confirmed")
 }
 
@@ -71,7 +71,13 @@ async fn agent_and_phone_complete_an_approval_over_a_real_relay() {
     assert!(!state_path(&dir).exists(), "nothing is saved before the operator confirms");
     assert!(phone_finish_pairing(&staged, &route).await.unwrap().is_none(), "the phone waits too");
     assert!(phone_begin_pairing(&session.start.uri, &route).await.is_err(), "pairing code is single use");
-    session.confirm(&dir).await.unwrap();
+    let check = &session.start.check_code;
+    if *check != staged.code {
+        assert!(session.confirm(&dir, check).await.is_err(), "the first code does not confirm");
+    }
+    assert!(session.confirm(&dir, "").await.is_err() && !state_path(&dir).exists());
+    let spaced = format!(" {} {}\n", &staged.code[..3], &staged.code[3..]);
+    session.confirm(&dir, &spaced).await.unwrap();
     let mut phone = phone_finish_pairing(&staged, &route).await.unwrap().unwrap();
     phone = PhonePairing::from_json(&phone.to_json().unwrap()).unwrap();
 
@@ -177,7 +183,7 @@ async fn a_phone_the_operator_does_not_recognise_is_refused() {
     // Someone who saw the next QR code answers first.
     let (session, intruder) = answered(&dir, &relay, &route).await;
     session.reject().await.unwrap();
-    assert!(session.confirm(&dir).await.is_err());
+    assert!(session.confirm(&dir, &intruder.code).await.is_err());
     let err = phone_finish_pairing(&intruder, &route).await.err().unwrap().to_string();
     assert!(err.contains("refused"), "{err}");
     // The owner's phone still works.
@@ -261,10 +267,17 @@ async fn manual_phone_flow() {
     println!("check code: {} (tor: {})", session.start.check_code, session.start.tor);
     loop {
         match session.poll().await.unwrap() {
-            PairingProgress::Confirm { code } => {
-                println!("paired code: {code}");
-                tokio::time::sleep(Duration::from_secs(5)).await;
-                session.confirm(&dir).await.unwrap();
+            PairingProgress::Confirm => {
+                // Write the code the phone shows into this file.
+                let code_file = std::env::var("ZIPHER_CODE_FILE").expect("ZIPHER_CODE_FILE");
+                println!("waiting for the phone's code in {code_file}");
+                let code = loop {
+                    match std::fs::read_to_string(&code_file) {
+                        Ok(c) if !c.trim().is_empty() => break c,
+                        _ => tokio::time::sleep(Duration::from_millis(500)).await,
+                    }
+                };
+                session.confirm(&dir, &code).await.unwrap();
                 break;
             }
             PairingProgress::Expired => panic!("pairing expired"),

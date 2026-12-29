@@ -73,15 +73,18 @@ pairing secret.
 4. **Result** (agent): whether the operator accepted, proven with a key only
    the two sides have.
 
-Before step 4 both screens show a second six-digit code taken from the whole
-exchange, and the operator confirms that they match. Neither side can choose
+Before step 4 the phone shows a second six-digit code taken from the whole
+exchange, and the operator types it into the terminal, which never prints it.
+Neither side can choose
 its keys after seeing the other's nonce, so someone who photographed the QR code
 and answers in place of the owner's phone has one chance in a million per
 attempt to show the right code, and trying again needs a new `zipher pair`.
 Computing keys offline until the code matches does not work.
 
 The phone stores nothing, and keeps its current pairing, until step 4 says
-accepted. Then both sides drop their X25519 keys and the pairing secret. The QR
+accepted. If the relay stops answering exactly then, or the app is closed before
+it reads the result, the computer may be paired and the phone not. Payments that
+need approval then stay blocked until the owner pairs again. Otherwise both sides drop their X25519 keys and the pairing secret. The QR
 code opens nothing afterwards.
 
 ## Keys that change every day
@@ -108,8 +111,10 @@ device is lost.
 - Both sides compute the proposal hash over every field themselves.
 - The phone signs the hash, the agent it is for, the answer and the time with
   Ed25519. The agent checks that signature against its own copy of the
-  proposal, and its own clock decides whether the request has expired. Phone and
-  agent clocks may differ by up to 10 minutes.
+  proposal, and its own clock decides whether the request has expired. The
+  agent accepts answers from a phone whose clock is up to 10 minutes off. A
+  phone with a slow clock does not see requests made just after midnight UTC
+  until its own day changes.
 - An approval is used once, for the transaction that was proposed. A refusal,
   an invalid signature or an expiry drops the proposal.
 
@@ -132,11 +137,14 @@ request that the agent withdrew.
 - Tokens go in `Authorization: Bearer`, compared in constant time with the
   stored hash. Bodies, tokens and client addresses are not logged.
 - Registering costs a proof of work of 20 zero bits. The relay asks for up to
-  26 while it is busy, in a 403 that says how many. Clients refuse to do more.
+  26 while many are being made or it is filling up, in a 403 that says how many.
+  Clients refuse to do more.
 - Requests live 60 to 600 seconds. A mailbox holds 8 open requests. The relay
-  holds at most 20,000 messages and 100,000 mailboxes.
-- Unused mailboxes go after an hour, unpaired ones after 10 minutes, idle ones
-  after 26 hours.
+  holds 100,000 mailboxes and 20,000 messages. Beyond that, up to 40,000, it only
+  takes the first message of a mailbox that holds none. When mailboxes run
+  out, the longest idle one without messages makes room.
+- Unused mailboxes go after an hour, unpaired ones after 10 minutes, all others
+  26 hours after they were made.
 - Token hashes are written to disk every 2 seconds and on shutdown. Messages
   live only in memory: after a restart the agent has to ask again.
 
@@ -155,7 +163,12 @@ forgets its pairing only when that note is genuine. A relay that merely answers
 | Unpairing | Closes today's mailbox and the next seven, each over its own circuit. |
 
 The relay does learn that a mailbox is active, when, and how many requests it
-carried that day.
+carried that day. Timing can still link days: just after midnight UTC an open app
+checks two mailboxes one after the other, and unpairing closes eight at about
+the same moment.
+
+Keys of past days are erased the next time each side runs. The file or keychain
+entry is replaced; the disk or an earlier backup may keep the old contents.
 
 ### Push (opt-in, iOS)
 

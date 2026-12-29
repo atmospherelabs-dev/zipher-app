@@ -45,18 +45,27 @@ pub async fn cmd_pair(cfg: &Config, agent_name: &str, relay_url: Option<&str>, n
     loop {
         match session.poll().await? {
             PairingProgress::Waiting => tokio::time::sleep(Duration::from_secs(2)).await,
-            PairingProgress::Confirm { code } => {
+            PairingProgress::Confirm => {
                 println!();
-                println!("  A phone answered. Its screen should now show: {code}");
-                print!("  Does your phone show {code}? [y/N] ");
-                io::Write::flush(&mut io::stdout())?;
-                let mut line = String::new();
-                io::stdin().read_line(&mut line)?;
-                if !matches!(line.trim(), "y" | "Y" | "yes") {
-                    session.reject().await?;
-                    bail!("Not paired: the codes did not match. Someone else may have scanned the pairing code; run `zipher pair` again somewhere private.");
-                }
-                session.confirm(&cfg.data_dir).await?;
+                println!("  A phone answered. If your phone shows an error or no code, press Enter to stop:");
+                println!("  someone else may have scanned the pairing code.");
+                let mut tries = 0;
+                let typed = loop {
+                    print!("  Type the 6-digit code your phone shows under \"Confirm on your computer\": ");
+                    io::Write::flush(&mut io::stdout())?;
+                    let mut line = String::new();
+                    io::stdin().read_line(&mut line)?;
+                    tries += 1;
+                    if session.code_matches(&line).await {
+                        break line;
+                    }
+                    if line.trim().is_empty() || tries == 3 {
+                        session.reject().await?;
+                        bail!("Not paired: the phone that answered has another code. Someone else may have scanned the pairing code; run `zipher pair` again somewhere private.");
+                    }
+                    println!("  That is not the code of the phone that answered.");
+                };
+                session.confirm(&cfg.data_dir, &typed).await?;
                 println!();
                 println!("  Paired.");
                 if hitl::await_wake_target(&cfg.data_dir, Duration::from_secs(20)).await.unwrap_or(false) {

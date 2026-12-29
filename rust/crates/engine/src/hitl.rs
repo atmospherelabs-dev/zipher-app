@@ -373,11 +373,13 @@ pub struct PairingSession {
 pub enum PairingProgress {
     /// Waiting for the phone to scan and answer.
     Waiting,
-    /// A phone answered. Ask the operator whether their phone shows `code`,
-    /// then call [`PairingSession::confirm`] or [`PairingSession::reject`].
-    /// Nothing is saved until then: if someone else scanned the pairing code
-    /// first, their phone, not the owner's, would be the one answering.
-    Confirm { code: String },
+    /// A phone answered. Have the operator type the code their phone shows and
+    /// pass it to [`PairingSession::confirm`], or call
+    /// [`PairingSession::reject`]. Nothing is saved until then: if someone else
+    /// scanned the pairing code first, their phone, not the owner's, would be
+    /// the one answering. The code is not given out here, so nobody can
+    /// confirm it by habit without looking at the phone.
+    Confirm,
     /// The pairing code expired; start again.
     Expired,
 }
@@ -432,7 +434,7 @@ impl PairingSession {
         let mut step = self.step.lock().await;
         loop {
             let stage = match &*step {
-                Step::Compare(p) => return Ok(PairingProgress::Confirm { code: p.code.clone() }),
+                Step::Compare(_) => return Ok(PairingProgress::Confirm),
                 Step::Done => bail!("This pairing is finished. Run `zipher pair` again."),
                 Step::Commit => "commit",
                 Step::Reveal(_) => "reveal",
@@ -462,6 +464,10 @@ impl PairingSession {
 
     async fn send<T: Serialize>(&self, stage: &str, message: &T) -> Result<()> {
         let r = self.net.post_again(&pair_url(&self.offer, stage), &self.tokens.agent, pair_step(message)?).await?;
+        Self::accepted(&r)
+    }
+
+    fn accepted(r: &Reply) -> Result<()> {
         match r.status {
             201 => Ok(()),
             404 => bail!("The pairing code expired. Run `zipher pair` again."),
@@ -469,11 +475,26 @@ impl PairingSession {
         }
     }
 
-    /// The operator saw the same code on their phone: save the pairing and
-    /// tell the phone. If the phone cannot be told, nothing changes.
-    pub async fn confirm(&self, data_dir: &str) -> Result<()> {
+    /// Whether `typed`, read by the operator from their own phone, is the code
+    /// of the phone that answered. Spaces are ignored.
+    pub async fn code_matches(&self, typed: &str) -> bool {
+        let digits: String = typed.chars().filter(|c| !c.is_whitespace()).collect();
+        matches!(&*self.step.lock().await, Step::Compare(p) if p.code == digits)
+    }
+
+    /// The operator typed the code their phone shows: save the pairing and
+    /// tell the phone. If the relay refuses to pass that on, nothing changes.
+    pub async fn confirm(&self, data_dir: &str, typed: &str) -> Result<()> {
+        if !self.code_matches(typed).await {
+            bail!("That is not the code of the phone that answered.");
+        }
         let mut step = self.step.lock().await;
         let Step::Compare(p) = &*step else { bail!("No phone has answered yet.") };
+        // The relay drops the pairing messages at this age, so the phone could
+        // no longer learn the answer.
+        if self.started.elapsed() >= Duration::from_secs(PAIRING_TTL_SECS) {
+            bail!("The pairing code expired. Run `zipher pair` again.");
+        }
         let new = Pairing {
             relay_url: self.offer.relay_url.clone(),
             agent_name: self.offer.agent_name.clone(),
@@ -491,7 +512,19 @@ impl PairingSession {
             save_state(data_dir, Some(new.clone()))?;
             before
         };
-        if let Err(e) = self.send("result", &p.result(true)).await {
+        let result = pair_step(&p.result(true))?;
+        let reply = match self.net.post_again(&pair_url(&self.offer, "result"), &self.tokens.agent, result).await {
+            Ok(reply) => reply,
+            // The phone may or may not have been told. Going back to the old
+            // pairing could leave the two sides on different ones.
+            Err(e) => {
+                *step = Step::Done;
+                return Err(e.context(
+                    "The relay stopped answering at the last step. If your phone says it is paired, you are done. If not, run `zipher pair` again; until then payments that need approval stay blocked",
+                ));
+            }
+        };
+        if let Err(e) = Self::accepted(&reply) {
             let _lock = lock_state(data_dir)?;
             match &before {
                 Some(bytes) => crate::private_file::replace(&state_path(data_dir), bytes)?,
@@ -639,6 +672,7 @@ pub async fn request_approval(data_dir: &str, input: ApprovalInput<'_>) -> Resul
         201 | 409 => {}
         410 => return Err(mailbox.closed(&r)),
         429 => bail!("Too many approval requests are open. Wait for them to expire."),
+        400 => bail!("The relay refused the approval request. Check that this computer's date and time are right."),
         s => bail!("Relay refused the approval request ({s})"),
     }
     tracing::info!("[HITL] Approval request sent to paired phone");
