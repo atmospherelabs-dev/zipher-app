@@ -43,18 +43,15 @@ zipher-cli --testnet wallet init
 zipher-cli wallet init
 ```
 
-`wallet init` creates or reuses an encrypted OWS mnemonic wallet. By default it uses:
-
-```bash
-OWS_WALLET=default
-OWS_PASSPHRASE=
-```
+`wallet init` creates or reuses an encrypted OWS mnemonic wallet. It needs a nonempty `OWS_PASSPHRASE` and
+uses the vault wallet named `default` unless `OWS_WALLET` says otherwise. See
+[CLI and MCP wallet credentials](cli-wallet-security.md).
 
 To use a named vault wallet:
 
 ```bash
 export OWS_WALLET=my-agent-wallet
-export OWS_PASSPHRASE='optional passphrase'
+export OWS_PASSPHRASE   # set it from a secret manager
 zipher-cli wallet init
 ```
 
@@ -161,7 +158,6 @@ Add to your MCP client config:
       "command": "/path/to/zipher-mcp-server",
       "env": {
         "OWS_WALLET": "default",
-        "OWS_PASSPHRASE": "",
         "ZIPHER_TESTNET": "1"
       }
     }
@@ -169,7 +165,8 @@ Add to your MCP client config:
 }
 ```
 
-The MCP server decrypts the seed from the OWS vault. Tools exposed include `wallet_status`, `get_balance`, `propose_send`, `confirm_send`, `shield_funds`, `get_transactions`, `sync_status`, `validate_address`, `pay_x402`, swaps, sessions, and CipherPay helpers.
+The MCP server decrypts the seed from the OWS vault. It needs `OWS_PASSPHRASE` from
+the MCP host's secret storage; without it signing stays locked. Tools exposed include `wallet_status`, `get_balance`, `propose_send`, `confirm_send`, `shield_funds`, `get_transactions`, `sync_status`, `validate_address`, `pay_x402`, swaps, sessions, and CipherPay helpers.
 
 ### OpenClaw
 
