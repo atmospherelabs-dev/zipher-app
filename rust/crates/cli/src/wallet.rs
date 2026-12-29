@@ -197,14 +197,7 @@ pub fn checked_wallet_policy(data_dir: &str) -> Result<zipher_engine::policy::Sp
                 .map_err(|_| anyhow::anyhow!("Cannot read or parse policy.toml. Fix the existing file first; it was not overwritten."))
         }
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            Ok(zipher_engine::policy::SpendingPolicy {
-                max_per_tx: 1_000_000,
-                daily_limit: 10_000_000,
-                approval_threshold: 5_000_000,
-                require_context_id: false,
-                min_spend_interval_ms: 0,
-                allowlist: Vec::new(),
-            })
+            Ok(zipher_engine::policy::SpendingPolicy::cautious())
         }
         Err(error) => Err(error.into()),
     }

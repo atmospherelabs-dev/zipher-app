@@ -12,6 +12,7 @@ Update if you use 0.3.x or older: those versions predate the NU8 network upgrade
 - **Oversized payments:** a payment with too many small notes is refused before signing, instead of locking the notes.
 - **`sync start`:** it now exits when the wallet is up to date. Before, it kept running until Ctrl+C. If sync gives up, it returns an error instead of success.
 - **`balance --human`:** the total includes the Ironwood pool, which it left out before. The JSON output was already correct.
+- **MCP limits:** the MCP server applies the default limits when `policy.toml` is missing. Before, it applied none.
 
 ## New
 
@@ -21,7 +22,7 @@ Update if you use 0.3.x or older: those versions predate the NU8 network upgrade
 
 ## Changed
 
-- Without a `policy.toml`, every spending command uses the default limits: 0.01 ZEC per payment and 0.1 ZEC per day.
+- Without a `policy.toml`, every spending command and MCP tool uses the default limits: 0.01 ZEC per payment and 0.1 ZEC per day.
 - `consolidate` returns `txids`, `notes_before`, `notes_after` and `fee`. It returned `txid`, `amount` and `fee`.
 - Payments in USDC or USDT on BNB Chain are refused, because those tokens cannot settle them. USDC on Base works.
 - The minimum interval between payments also holds between separate runs.
