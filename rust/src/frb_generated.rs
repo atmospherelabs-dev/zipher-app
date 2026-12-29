@@ -37,7 +37,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.11.1";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -2068745393;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -2067089308;
 
 // Section: executor
 
@@ -5654,7 +5654,7 @@ fn wire__crate__api__wallet__has_spending_key_impl(
         },
     )
 }
-fn wire__crate__api__engine_api__hitl_complete_pairing_impl(
+fn wire__crate__api__engine_api__hitl_begin_pairing_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
     rust_vec_len_: i32,
@@ -5662,7 +5662,7 @@ fn wire__crate__api__engine_api__hitl_complete_pairing_impl(
 ) {
     FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
         flutter_rust_bridge::for_generated::TaskInfo {
-            debug_name: "hitl_complete_pairing",
+            debug_name: "hitl_begin_pairing",
             port: Some(port_),
             mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
         },
@@ -5677,16 +5677,14 @@ fn wire__crate__api__engine_api__hitl_complete_pairing_impl(
             let mut deserializer =
                 flutter_rust_bridge::for_generated::SseDeserializer::new(message);
             let api_uri = <String>::sse_decode(&mut deserializer);
-            let api_keys_hex = <String>::sse_decode(&mut deserializer);
             let api_state_dir = <String>::sse_decode(&mut deserializer);
             let api_use_tor = <bool>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| async move {
                 transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
                     (move || async move {
-                        let output_ok = crate::api::engine_api::hitl_complete_pairing(
+                        let output_ok = crate::api::engine_api::hitl_begin_pairing(
                             api_uri,
-                            api_keys_hex,
                             api_state_dir,
                             api_use_tor,
                         )
@@ -5722,7 +5720,6 @@ fn wire__crate__api__engine_api__hitl_fetch_requests_impl(
             let mut deserializer =
                 flutter_rust_bridge::for_generated::SseDeserializer::new(message);
             let api_pairing_json = <String>::sse_decode(&mut deserializer);
-            let api_keys_hex = <String>::sse_decode(&mut deserializer);
             let api_state_dir = <String>::sse_decode(&mut deserializer);
             let api_use_tor = <bool>::sse_decode(&mut deserializer);
             deserializer.end();
@@ -5731,7 +5728,6 @@ fn wire__crate__api__engine_api__hitl_fetch_requests_impl(
                     (move || async move {
                         let output_ok = crate::api::engine_api::hitl_fetch_requests(
                             api_pairing_json,
-                            api_keys_hex,
                             api_state_dir,
                             api_use_tor,
                         )
@@ -5744,15 +5740,15 @@ fn wire__crate__api__engine_api__hitl_fetch_requests_impl(
         },
     )
 }
-fn wire__crate__api__engine_api__hitl_generate_phone_keys_impl(
+fn wire__crate__api__engine_api__hitl_finish_pairing_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
     rust_vec_len_: i32,
     data_len_: i32,
 ) {
-    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
         flutter_rust_bridge::for_generated::TaskInfo {
-            debug_name: "hitl_generate_phone_keys",
+            debug_name: "hitl_finish_pairing",
             port: Some(port_),
             mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
         },
@@ -5766,18 +5762,28 @@ fn wire__crate__api__engine_api__hitl_generate_phone_keys_impl(
             };
             let mut deserializer =
                 flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_staged_json = <String>::sse_decode(&mut deserializer);
+            let api_state_dir = <String>::sse_decode(&mut deserializer);
+            let api_use_tor = <bool>::sse_decode(&mut deserializer);
             deserializer.end();
-            move |context| {
-                transform_result_sse::<_, ()>((move || {
-                    let output_ok =
-                        Result::<_, ()>::Ok(crate::api::engine_api::hitl_generate_phone_keys())?;
-                    Ok(output_ok)
-                })())
+            move |context| async move {
+                transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
+                    (move || async move {
+                        let output_ok = crate::api::engine_api::hitl_finish_pairing(
+                            api_staged_json,
+                            api_state_dir,
+                            api_use_tor,
+                        )
+                        .await?;
+                        Ok(output_ok)
+                    })()
+                    .await,
+                )
             }
         },
     )
 }
-fn wire__crate__api__engine_api__hitl_paired_code_impl(
+fn wire__crate__api__engine_api__hitl_open_pairing_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
     rust_vec_len_: i32,
@@ -5785,7 +5791,7 @@ fn wire__crate__api__engine_api__hitl_paired_code_impl(
 ) {
     FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
         flutter_rust_bridge::for_generated::TaskInfo {
-            debug_name: "hitl_paired_code",
+            debug_name: "hitl_open_pairing",
             port: Some(port_),
             mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
         },
@@ -5800,15 +5806,12 @@ fn wire__crate__api__engine_api__hitl_paired_code_impl(
             let mut deserializer =
                 flutter_rust_bridge::for_generated::SseDeserializer::new(message);
             let api_pairing_json = <String>::sse_decode(&mut deserializer);
-            let api_keys_hex = <String>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| {
                 transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
                     (move || {
-                        let output_ok = crate::api::engine_api::hitl_paired_code(
-                            api_pairing_json,
-                            api_keys_hex,
-                        )?;
+                        let output_ok =
+                            crate::api::engine_api::hitl_open_pairing(api_pairing_json)?;
                         Ok(output_ok)
                     })(),
                 )
@@ -5851,7 +5854,7 @@ fn wire__crate__api__engine_api__hitl_preview_pairing_impl(
         },
     )
 }
-fn wire__crate__api__engine_api__hitl_set_push_impl(
+fn wire__crate__api__engine_api__hitl_set_wake_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
     rust_vec_len_: i32,
@@ -5859,7 +5862,7 @@ fn wire__crate__api__engine_api__hitl_set_push_impl(
 ) {
     FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
         flutter_rust_bridge::for_generated::TaskInfo {
-            debug_name: "hitl_set_push",
+            debug_name: "hitl_set_wake",
             port: Some(port_),
             mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
         },
@@ -5882,7 +5885,7 @@ fn wire__crate__api__engine_api__hitl_set_push_impl(
             move |context| async move {
                 transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
                     (move || async move {
-                        let output_ok = crate::api::engine_api::hitl_set_push(
+                        let output_ok = crate::api::engine_api::hitl_set_wake(
                             api_pairing_json,
                             api_apns_token,
                             api_sandbox,
@@ -5921,7 +5924,6 @@ fn wire__crate__api__engine_api__hitl_submit_decision_impl(
             let mut deserializer =
                 flutter_rust_bridge::for_generated::SseDeserializer::new(message);
             let api_pairing_json = <String>::sse_decode(&mut deserializer);
-            let api_keys_hex = <String>::sse_decode(&mut deserializer);
             let api_request_json = <String>::sse_decode(&mut deserializer);
             let api_approved = <bool>::sse_decode(&mut deserializer);
             let api_state_dir = <String>::sse_decode(&mut deserializer);
@@ -5932,7 +5934,6 @@ fn wire__crate__api__engine_api__hitl_submit_decision_impl(
                     (move || async move {
                         let output_ok = crate::api::engine_api::hitl_submit_decision(
                             api_pairing_json,
-                            api_keys_hex,
                             api_request_json,
                             api_approved,
                             api_state_dir,
@@ -7483,14 +7484,32 @@ impl SseDecode for f64 {
     }
 }
 
+impl SseDecode for crate::api::engine_api::HitlPairingInfo {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_agentName = <String>::sse_decode(deserializer);
+        let mut var_relayHost = <String>::sse_decode(deserializer);
+        let mut var_defaultRelay = <bool>::sse_decode(deserializer);
+        let mut var_updatedJson = <Option<String>>::sse_decode(deserializer);
+        return crate::api::engine_api::HitlPairingInfo {
+            agent_name: var_agentName,
+            relay_host: var_relayHost,
+            default_relay: var_defaultRelay,
+            updated_json: var_updatedJson,
+        };
+    }
+}
+
 impl SseDecode for crate::api::engine_api::HitlPairingPreview {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
-        let mut var_relayUrl = <String>::sse_decode(deserializer);
+        let mut var_relayHost = <String>::sse_decode(deserializer);
+        let mut var_defaultRelay = <bool>::sse_decode(deserializer);
         let mut var_agentName = <String>::sse_decode(deserializer);
         let mut var_checkCode = <String>::sse_decode(deserializer);
         return crate::api::engine_api::HitlPairingPreview {
-            relay_url: var_relayUrl,
+            relay_host: var_relayHost,
+            default_relay: var_defaultRelay,
             agent_name: var_agentName,
             check_code: var_checkCode,
         };
@@ -7503,11 +7522,15 @@ impl SseDecode for crate::api::engine_api::HitlRequest {
         let mut var_approvalId = <String>::sse_decode(deserializer);
         let mut var_network = <String>::sse_decode(deserializer);
         let mut var_address = <String>::sse_decode(deserializer);
+        let mut var_publicAddress = <bool>::sse_decode(deserializer);
         let mut var_amount = <u64>::sse_decode(deserializer);
         let mut var_fee = <u64>::sse_decode(deserializer);
         let mut var_memo = <Option<String>>::sse_decode(deserializer);
         let mut var_contextId = <Option<String>>::sse_decode(deserializer);
         let mut var_tool = <String>::sse_decode(deserializer);
+        let mut var_invoiceId = <Option<String>>::sse_decode(deserializer);
+        let mut var_shop = <Option<String>>::sse_decode(deserializer);
+        let mut var_item = <Option<String>>::sse_decode(deserializer);
         let mut var_createdAt = <u64>::sse_decode(deserializer);
         let mut var_expiresAt = <u64>::sse_decode(deserializer);
         let mut var_requestJson = <String>::sse_decode(deserializer);
@@ -7515,14 +7538,30 @@ impl SseDecode for crate::api::engine_api::HitlRequest {
             approval_id: var_approvalId,
             network: var_network,
             address: var_address,
+            public_address: var_publicAddress,
             amount: var_amount,
             fee: var_fee,
             memo: var_memo,
             context_id: var_contextId,
             tool: var_tool,
+            invoice_id: var_invoiceId,
+            shop: var_shop,
+            item: var_item,
             created_at: var_createdAt,
             expires_at: var_expiresAt,
             request_json: var_requestJson,
+        };
+    }
+}
+
+impl SseDecode for crate::api::engine_api::HitlStagedPairing {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_code = <String>::sse_decode(deserializer);
+        let mut var_stagedJson = <String>::sse_decode(deserializer);
+        return crate::api::engine_api::HitlStagedPairing {
+            code: var_code,
+            staged_json: var_stagedJson,
         };
     }
 }
@@ -8914,26 +8953,23 @@ fn pde_ffi_dispatcher_primary_impl(
             data_len,
         ),
         143 => wire__crate__api__wallet__has_spending_key_impl(port, ptr, rust_vec_len, data_len),
-        144 => wire__crate__api__engine_api__hitl_complete_pairing_impl(
-            port,
-            ptr,
-            rust_vec_len,
-            data_len,
-        ),
+        144 => {
+            wire__crate__api__engine_api__hitl_begin_pairing_impl(port, ptr, rust_vec_len, data_len)
+        }
         145 => wire__crate__api__engine_api__hitl_fetch_requests_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        146 => wire__crate__api__engine_api__hitl_generate_phone_keys_impl(
+        146 => wire__crate__api__engine_api__hitl_finish_pairing_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
         147 => {
-            wire__crate__api__engine_api__hitl_paired_code_impl(port, ptr, rust_vec_len, data_len)
+            wire__crate__api__engine_api__hitl_open_pairing_impl(port, ptr, rust_vec_len, data_len)
         }
         148 => wire__crate__api__engine_api__hitl_preview_pairing_impl(
             port,
@@ -8941,7 +8977,7 @@ fn pde_ffi_dispatcher_primary_impl(
             rust_vec_len,
             data_len,
         ),
-        149 => wire__crate__api__engine_api__hitl_set_push_impl(port, ptr, rust_vec_len, data_len),
+        149 => wire__crate__api__engine_api__hitl_set_wake_impl(port, ptr, rust_vec_len, data_len),
         150 => wire__crate__api__engine_api__hitl_submit_decision_impl(
             port,
             ptr,
@@ -9970,10 +10006,34 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::engine_api::EvmSwapQuoteResul
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::engine_api::HitlPairingInfo {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.agent_name.into_into_dart().into_dart(),
+            self.relay_host.into_into_dart().into_dart(),
+            self.default_relay.into_into_dart().into_dart(),
+            self.updated_json.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::engine_api::HitlPairingInfo
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::engine_api::HitlPairingInfo>
+    for crate::api::engine_api::HitlPairingInfo
+{
+    fn into_into_dart(self) -> crate::api::engine_api::HitlPairingInfo {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::engine_api::HitlPairingPreview {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
-            self.relay_url.into_into_dart().into_dart(),
+            self.relay_host.into_into_dart().into_dart(),
+            self.default_relay.into_into_dart().into_dart(),
             self.agent_name.into_into_dart().into_dart(),
             self.check_code.into_into_dart().into_dart(),
         ]
@@ -9998,11 +10058,15 @@ impl flutter_rust_bridge::IntoDart for crate::api::engine_api::HitlRequest {
             self.approval_id.into_into_dart().into_dart(),
             self.network.into_into_dart().into_dart(),
             self.address.into_into_dart().into_dart(),
+            self.public_address.into_into_dart().into_dart(),
             self.amount.into_into_dart().into_dart(),
             self.fee.into_into_dart().into_dart(),
             self.memo.into_into_dart().into_dart(),
             self.context_id.into_into_dart().into_dart(),
             self.tool.into_into_dart().into_dart(),
+            self.invoice_id.into_into_dart().into_dart(),
+            self.shop.into_into_dart().into_dart(),
+            self.item.into_into_dart().into_dart(),
             self.created_at.into_into_dart().into_dart(),
             self.expires_at.into_into_dart().into_dart(),
             self.request_json.into_into_dart().into_dart(),
@@ -10018,6 +10082,27 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::engine_api::HitlRequest>
     for crate::api::engine_api::HitlRequest
 {
     fn into_into_dart(self) -> crate::api::engine_api::HitlRequest {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::engine_api::HitlStagedPairing {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.code.into_into_dart().into_dart(),
+            self.staged_json.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::engine_api::HitlStagedPairing
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::engine_api::HitlStagedPairing>
+    for crate::api::engine_api::HitlStagedPairing
+{
+    fn into_into_dart(self) -> crate::api::engine_api::HitlStagedPairing {
         self
     }
 }
@@ -10944,10 +11029,21 @@ impl SseEncode for f64 {
     }
 }
 
+impl SseEncode for crate::api::engine_api::HitlPairingInfo {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.agent_name, serializer);
+        <String>::sse_encode(self.relay_host, serializer);
+        <bool>::sse_encode(self.default_relay, serializer);
+        <Option<String>>::sse_encode(self.updated_json, serializer);
+    }
+}
+
 impl SseEncode for crate::api::engine_api::HitlPairingPreview {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
-        <String>::sse_encode(self.relay_url, serializer);
+        <String>::sse_encode(self.relay_host, serializer);
+        <bool>::sse_encode(self.default_relay, serializer);
         <String>::sse_encode(self.agent_name, serializer);
         <String>::sse_encode(self.check_code, serializer);
     }
@@ -10959,14 +11055,26 @@ impl SseEncode for crate::api::engine_api::HitlRequest {
         <String>::sse_encode(self.approval_id, serializer);
         <String>::sse_encode(self.network, serializer);
         <String>::sse_encode(self.address, serializer);
+        <bool>::sse_encode(self.public_address, serializer);
         <u64>::sse_encode(self.amount, serializer);
         <u64>::sse_encode(self.fee, serializer);
         <Option<String>>::sse_encode(self.memo, serializer);
         <Option<String>>::sse_encode(self.context_id, serializer);
         <String>::sse_encode(self.tool, serializer);
+        <Option<String>>::sse_encode(self.invoice_id, serializer);
+        <Option<String>>::sse_encode(self.shop, serializer);
+        <Option<String>>::sse_encode(self.item, serializer);
         <u64>::sse_encode(self.created_at, serializer);
         <u64>::sse_encode(self.expires_at, serializer);
         <String>::sse_encode(self.request_json, serializer);
+    }
+}
+
+impl SseEncode for crate::api::engine_api::HitlStagedPairing {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.code, serializer);
+        <String>::sse_encode(self.staged_json, serializer);
     }
 }
 

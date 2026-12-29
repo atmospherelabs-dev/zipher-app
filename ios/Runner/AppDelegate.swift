@@ -76,6 +76,18 @@ import app_links
         }
       }
     }
+
+    // Tor's record of its entry points for agent approvals. Created here so it
+    // never reaches a backup, not even before the first use.
+    var torDir = docs.appendingPathComponent("tor-hitl", isDirectory: true)
+    do {
+      try fileManager.createDirectory(at: torDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+      var values = URLResourceValues()
+      values.isExcludedFromBackup = true
+      try torDir.setResourceValues(values)
+    } catch {
+      NSLog("Zipher: failed to exclude tor-hitl from backup: \(error)")
+    }
   }
 }
 

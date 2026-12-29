@@ -71,7 +71,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.11.1';
 
   @override
-  int get rustContentHash => -2068745393;
+  int get rustContentHash => -2067089308;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -629,27 +629,26 @@ abstract class RustLibApi extends BaseApi {
 
   Future<bool> crateApiWalletHasSpendingKey();
 
-  Future<String> crateApiEngineApiHitlCompletePairing(
-      {required String uri,
-      required String keysHex,
-      required String stateDir,
-      required bool useTor});
+  Future<HitlStagedPairing> crateApiEngineApiHitlBeginPairing(
+      {required String uri, required String stateDir, required bool useTor});
 
   Future<List<HitlRequest>> crateApiEngineApiHitlFetchRequests(
       {required String pairingJson,
-      required String keysHex,
       required String stateDir,
       required bool useTor});
 
-  Future<String> crateApiEngineApiHitlGeneratePhoneKeys();
+  Future<String?> crateApiEngineApiHitlFinishPairing(
+      {required String stagedJson,
+      required String stateDir,
+      required bool useTor});
 
-  Future<String> crateApiEngineApiHitlPairedCode(
-      {required String pairingJson, required String keysHex});
+  Future<HitlPairingInfo> crateApiEngineApiHitlOpenPairing(
+      {required String pairingJson});
 
   Future<HitlPairingPreview> crateApiEngineApiHitlPreviewPairing(
       {required String uri});
 
-  Future<void> crateApiEngineApiHitlSetPush(
+  Future<void> crateApiEngineApiHitlSetWake(
       {required String pairingJson,
       String? apnsToken,
       required bool sandbox,
@@ -658,7 +657,6 @@ abstract class RustLibApi extends BaseApi {
 
   Future<void> crateApiEngineApiHitlSubmitDecision(
       {required String pairingJson,
-      required String keysHex,
       required String requestJson,
       required bool approved,
       required String stateDir,
@@ -4975,48 +4973,42 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<String> crateApiEngineApiHitlCompletePairing(
-      {required String uri,
-      required String keysHex,
-      required String stateDir,
-      required bool useTor}) {
+  Future<HitlStagedPairing> crateApiEngineApiHitlBeginPairing(
+      {required String uri, required String stateDir, required bool useTor}) {
     return handler.executeNormal(NormalTask(
       callFfi: (port_) {
         final serializer = SseSerializer(generalizedFrbRustBinding);
         sse_encode_String(uri, serializer);
-        sse_encode_String(keysHex, serializer);
         sse_encode_String(stateDir, serializer);
         sse_encode_bool(useTor, serializer);
         pdeCallFfi(generalizedFrbRustBinding, serializer,
             funcId: 144, port: port_);
       },
       codec: SseCodec(
-        decodeSuccessData: sse_decode_String,
+        decodeSuccessData: sse_decode_hitl_staged_pairing,
         decodeErrorData: sse_decode_AnyhowException,
       ),
-      constMeta: kCrateApiEngineApiHitlCompletePairingConstMeta,
-      argValues: [uri, keysHex, stateDir, useTor],
+      constMeta: kCrateApiEngineApiHitlBeginPairingConstMeta,
+      argValues: [uri, stateDir, useTor],
       apiImpl: this,
     ));
   }
 
-  TaskConstMeta get kCrateApiEngineApiHitlCompletePairingConstMeta =>
+  TaskConstMeta get kCrateApiEngineApiHitlBeginPairingConstMeta =>
       const TaskConstMeta(
-        debugName: "hitl_complete_pairing",
-        argNames: ["uri", "keysHex", "stateDir", "useTor"],
+        debugName: "hitl_begin_pairing",
+        argNames: ["uri", "stateDir", "useTor"],
       );
 
   @override
   Future<List<HitlRequest>> crateApiEngineApiHitlFetchRequests(
       {required String pairingJson,
-      required String keysHex,
       required String stateDir,
       required bool useTor}) {
     return handler.executeNormal(NormalTask(
       callFfi: (port_) {
         final serializer = SseSerializer(generalizedFrbRustBinding);
         sse_encode_String(pairingJson, serializer);
-        sse_encode_String(keysHex, serializer);
         sse_encode_String(stateDir, serializer);
         sse_encode_bool(useTor, serializer);
         pdeCallFfi(generalizedFrbRustBinding, serializer,
@@ -5027,7 +5019,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         decodeErrorData: sse_decode_AnyhowException,
       ),
       constMeta: kCrateApiEngineApiHitlFetchRequestsConstMeta,
-      argValues: [pairingJson, keysHex, stateDir, useTor],
+      argValues: [pairingJson, stateDir, useTor],
       apiImpl: this,
     ));
   }
@@ -5035,58 +5027,63 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TaskConstMeta get kCrateApiEngineApiHitlFetchRequestsConstMeta =>
       const TaskConstMeta(
         debugName: "hitl_fetch_requests",
-        argNames: ["pairingJson", "keysHex", "stateDir", "useTor"],
+        argNames: ["pairingJson", "stateDir", "useTor"],
       );
 
   @override
-  Future<String> crateApiEngineApiHitlGeneratePhoneKeys() {
+  Future<String?> crateApiEngineApiHitlFinishPairing(
+      {required String stagedJson,
+      required String stateDir,
+      required bool useTor}) {
     return handler.executeNormal(NormalTask(
       callFfi: (port_) {
         final serializer = SseSerializer(generalizedFrbRustBinding);
+        sse_encode_String(stagedJson, serializer);
+        sse_encode_String(stateDir, serializer);
+        sse_encode_bool(useTor, serializer);
         pdeCallFfi(generalizedFrbRustBinding, serializer,
             funcId: 146, port: port_);
       },
       codec: SseCodec(
-        decodeSuccessData: sse_decode_String,
-        decodeErrorData: null,
+        decodeSuccessData: sse_decode_opt_String,
+        decodeErrorData: sse_decode_AnyhowException,
       ),
-      constMeta: kCrateApiEngineApiHitlGeneratePhoneKeysConstMeta,
-      argValues: [],
+      constMeta: kCrateApiEngineApiHitlFinishPairingConstMeta,
+      argValues: [stagedJson, stateDir, useTor],
       apiImpl: this,
     ));
   }
 
-  TaskConstMeta get kCrateApiEngineApiHitlGeneratePhoneKeysConstMeta =>
+  TaskConstMeta get kCrateApiEngineApiHitlFinishPairingConstMeta =>
       const TaskConstMeta(
-        debugName: "hitl_generate_phone_keys",
-        argNames: [],
+        debugName: "hitl_finish_pairing",
+        argNames: ["stagedJson", "stateDir", "useTor"],
       );
 
   @override
-  Future<String> crateApiEngineApiHitlPairedCode(
-      {required String pairingJson, required String keysHex}) {
+  Future<HitlPairingInfo> crateApiEngineApiHitlOpenPairing(
+      {required String pairingJson}) {
     return handler.executeNormal(NormalTask(
       callFfi: (port_) {
         final serializer = SseSerializer(generalizedFrbRustBinding);
         sse_encode_String(pairingJson, serializer);
-        sse_encode_String(keysHex, serializer);
         pdeCallFfi(generalizedFrbRustBinding, serializer,
             funcId: 147, port: port_);
       },
       codec: SseCodec(
-        decodeSuccessData: sse_decode_String,
+        decodeSuccessData: sse_decode_hitl_pairing_info,
         decodeErrorData: sse_decode_AnyhowException,
       ),
-      constMeta: kCrateApiEngineApiHitlPairedCodeConstMeta,
-      argValues: [pairingJson, keysHex],
+      constMeta: kCrateApiEngineApiHitlOpenPairingConstMeta,
+      argValues: [pairingJson],
       apiImpl: this,
     ));
   }
 
-  TaskConstMeta get kCrateApiEngineApiHitlPairedCodeConstMeta =>
+  TaskConstMeta get kCrateApiEngineApiHitlOpenPairingConstMeta =>
       const TaskConstMeta(
-        debugName: "hitl_paired_code",
-        argNames: ["pairingJson", "keysHex"],
+        debugName: "hitl_open_pairing",
+        argNames: ["pairingJson"],
       );
 
   @override
@@ -5116,7 +5113,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<void> crateApiEngineApiHitlSetPush(
+  Future<void> crateApiEngineApiHitlSetWake(
       {required String pairingJson,
       String? apnsToken,
       required bool sandbox,
@@ -5137,22 +5134,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         decodeSuccessData: sse_decode_unit,
         decodeErrorData: sse_decode_AnyhowException,
       ),
-      constMeta: kCrateApiEngineApiHitlSetPushConstMeta,
+      constMeta: kCrateApiEngineApiHitlSetWakeConstMeta,
       argValues: [pairingJson, apnsToken, sandbox, stateDir, useTor],
       apiImpl: this,
     ));
   }
 
-  TaskConstMeta get kCrateApiEngineApiHitlSetPushConstMeta =>
+  TaskConstMeta get kCrateApiEngineApiHitlSetWakeConstMeta =>
       const TaskConstMeta(
-        debugName: "hitl_set_push",
+        debugName: "hitl_set_wake",
         argNames: ["pairingJson", "apnsToken", "sandbox", "stateDir", "useTor"],
       );
 
   @override
   Future<void> crateApiEngineApiHitlSubmitDecision(
       {required String pairingJson,
-      required String keysHex,
       required String requestJson,
       required bool approved,
       required String stateDir,
@@ -5161,7 +5157,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       callFfi: (port_) {
         final serializer = SseSerializer(generalizedFrbRustBinding);
         sse_encode_String(pairingJson, serializer);
-        sse_encode_String(keysHex, serializer);
         sse_encode_String(requestJson, serializer);
         sse_encode_bool(approved, serializer);
         sse_encode_String(stateDir, serializer);
@@ -5174,14 +5169,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         decodeErrorData: sse_decode_AnyhowException,
       ),
       constMeta: kCrateApiEngineApiHitlSubmitDecisionConstMeta,
-      argValues: [
-        pairingJson,
-        keysHex,
-        requestJson,
-        approved,
-        stateDir,
-        useTor
-      ],
+      argValues: [pairingJson, requestJson, approved, stateDir, useTor],
       apiImpl: this,
     ));
   }
@@ -5191,7 +5179,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         debugName: "hitl_submit_decision",
         argNames: [
           "pairingJson",
-          "keysHex",
           "requestJson",
           "approved",
           "stateDir",
@@ -6387,15 +6374,30 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  HitlPairingInfo dco_decode_hitl_pairing_info(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    return HitlPairingInfo(
+      agentName: dco_decode_String(arr[0]),
+      relayHost: dco_decode_String(arr[1]),
+      defaultRelay: dco_decode_bool(arr[2]),
+      updatedJson: dco_decode_opt_String(arr[3]),
+    );
+  }
+
+  @protected
   HitlPairingPreview dco_decode_hitl_pairing_preview(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 3)
-      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
     return HitlPairingPreview(
-      relayUrl: dco_decode_String(arr[0]),
-      agentName: dco_decode_String(arr[1]),
-      checkCode: dco_decode_String(arr[2]),
+      relayHost: dco_decode_String(arr[0]),
+      defaultRelay: dco_decode_bool(arr[1]),
+      agentName: dco_decode_String(arr[2]),
+      checkCode: dco_decode_String(arr[3]),
     );
   }
 
@@ -6403,20 +6405,36 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   HitlRequest dco_decode_hitl_request(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 11)
-      throw Exception('unexpected arr length: expect 11 but see ${arr.length}');
+    if (arr.length != 15)
+      throw Exception('unexpected arr length: expect 15 but see ${arr.length}');
     return HitlRequest(
       approvalId: dco_decode_String(arr[0]),
       network: dco_decode_String(arr[1]),
       address: dco_decode_String(arr[2]),
-      amount: dco_decode_u_64(arr[3]),
-      fee: dco_decode_u_64(arr[4]),
-      memo: dco_decode_opt_String(arr[5]),
-      contextId: dco_decode_opt_String(arr[6]),
-      tool: dco_decode_String(arr[7]),
-      createdAt: dco_decode_u_64(arr[8]),
-      expiresAt: dco_decode_u_64(arr[9]),
-      requestJson: dco_decode_String(arr[10]),
+      publicAddress: dco_decode_bool(arr[3]),
+      amount: dco_decode_u_64(arr[4]),
+      fee: dco_decode_u_64(arr[5]),
+      memo: dco_decode_opt_String(arr[6]),
+      contextId: dco_decode_opt_String(arr[7]),
+      tool: dco_decode_String(arr[8]),
+      invoiceId: dco_decode_opt_String(arr[9]),
+      shop: dco_decode_opt_String(arr[10]),
+      item: dco_decode_opt_String(arr[11]),
+      createdAt: dco_decode_u_64(arr[12]),
+      expiresAt: dco_decode_u_64(arr[13]),
+      requestJson: dco_decode_String(arr[14]),
+    );
+  }
+
+  @protected
+  HitlStagedPairing dco_decode_hitl_staged_pairing(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return HitlStagedPairing(
+      code: dco_decode_String(arr[0]),
+      stagedJson: dco_decode_String(arr[1]),
     );
   }
 
@@ -7625,14 +7643,30 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  HitlPairingInfo sse_decode_hitl_pairing_info(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_agentName = sse_decode_String(deserializer);
+    var var_relayHost = sse_decode_String(deserializer);
+    var var_defaultRelay = sse_decode_bool(deserializer);
+    var var_updatedJson = sse_decode_opt_String(deserializer);
+    return HitlPairingInfo(
+        agentName: var_agentName,
+        relayHost: var_relayHost,
+        defaultRelay: var_defaultRelay,
+        updatedJson: var_updatedJson);
+  }
+
+  @protected
   HitlPairingPreview sse_decode_hitl_pairing_preview(
       SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
-    var var_relayUrl = sse_decode_String(deserializer);
+    var var_relayHost = sse_decode_String(deserializer);
+    var var_defaultRelay = sse_decode_bool(deserializer);
     var var_agentName = sse_decode_String(deserializer);
     var var_checkCode = sse_decode_String(deserializer);
     return HitlPairingPreview(
-        relayUrl: var_relayUrl,
+        relayHost: var_relayHost,
+        defaultRelay: var_defaultRelay,
         agentName: var_agentName,
         checkCode: var_checkCode);
   }
@@ -7643,11 +7677,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_approvalId = sse_decode_String(deserializer);
     var var_network = sse_decode_String(deserializer);
     var var_address = sse_decode_String(deserializer);
+    var var_publicAddress = sse_decode_bool(deserializer);
     var var_amount = sse_decode_u_64(deserializer);
     var var_fee = sse_decode_u_64(deserializer);
     var var_memo = sse_decode_opt_String(deserializer);
     var var_contextId = sse_decode_opt_String(deserializer);
     var var_tool = sse_decode_String(deserializer);
+    var var_invoiceId = sse_decode_opt_String(deserializer);
+    var var_shop = sse_decode_opt_String(deserializer);
+    var var_item = sse_decode_opt_String(deserializer);
     var var_createdAt = sse_decode_u_64(deserializer);
     var var_expiresAt = sse_decode_u_64(deserializer);
     var var_requestJson = sse_decode_String(deserializer);
@@ -7655,14 +7693,27 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         approvalId: var_approvalId,
         network: var_network,
         address: var_address,
+        publicAddress: var_publicAddress,
         amount: var_amount,
         fee: var_fee,
         memo: var_memo,
         contextId: var_contextId,
         tool: var_tool,
+        invoiceId: var_invoiceId,
+        shop: var_shop,
+        item: var_item,
         createdAt: var_createdAt,
         expiresAt: var_expiresAt,
         requestJson: var_requestJson);
+  }
+
+  @protected
+  HitlStagedPairing sse_decode_hitl_staged_pairing(
+      SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_code = sse_decode_String(deserializer);
+    var var_stagedJson = sse_decode_String(deserializer);
+    return HitlStagedPairing(code: var_code, stagedJson: var_stagedJson);
   }
 
   @protected
@@ -8789,10 +8840,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_hitl_pairing_info(
+      HitlPairingInfo self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.agentName, serializer);
+    sse_encode_String(self.relayHost, serializer);
+    sse_encode_bool(self.defaultRelay, serializer);
+    sse_encode_opt_String(self.updatedJson, serializer);
+  }
+
+  @protected
   void sse_encode_hitl_pairing_preview(
       HitlPairingPreview self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
-    sse_encode_String(self.relayUrl, serializer);
+    sse_encode_String(self.relayHost, serializer);
+    sse_encode_bool(self.defaultRelay, serializer);
     sse_encode_String(self.agentName, serializer);
     sse_encode_String(self.checkCode, serializer);
   }
@@ -8803,14 +8865,26 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.approvalId, serializer);
     sse_encode_String(self.network, serializer);
     sse_encode_String(self.address, serializer);
+    sse_encode_bool(self.publicAddress, serializer);
     sse_encode_u_64(self.amount, serializer);
     sse_encode_u_64(self.fee, serializer);
     sse_encode_opt_String(self.memo, serializer);
     sse_encode_opt_String(self.contextId, serializer);
     sse_encode_String(self.tool, serializer);
+    sse_encode_opt_String(self.invoiceId, serializer);
+    sse_encode_opt_String(self.shop, serializer);
+    sse_encode_opt_String(self.item, serializer);
     sse_encode_u_64(self.createdAt, serializer);
     sse_encode_u_64(self.expiresAt, serializer);
     sse_encode_String(self.requestJson, serializer);
+  }
+
+  @protected
+  void sse_encode_hitl_staged_pairing(
+      HitlStagedPairing self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.code, serializer);
+    sse_encode_String(self.stagedJson, serializer);
   }
 
   @protected

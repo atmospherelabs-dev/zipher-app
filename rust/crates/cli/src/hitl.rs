@@ -43,7 +43,7 @@ pub async fn cmd_pair(cfg: &Config, agent_name: &str, relay_url: Option<&str>, n
     println!("  Waiting up to {} minutes…", start.expires_in_secs / 60);
 
     loop {
-        match session.poll(&cfg.data_dir).await? {
+        match session.poll().await? {
             PairingProgress::Waiting => tokio::time::sleep(Duration::from_secs(2)).await,
             PairingProgress::Confirm { code } => {
                 println!();
@@ -53,12 +53,17 @@ pub async fn cmd_pair(cfg: &Config, agent_name: &str, relay_url: Option<&str>, n
                 let mut line = String::new();
                 io::stdin().read_line(&mut line)?;
                 if !matches!(line.trim(), "y" | "Y" | "yes") {
-                    session.reject(&cfg.data_dir).await?;
+                    session.reject().await?;
                     bail!("Not paired: the codes did not match. Someone else may have scanned the pairing code; run `zipher pair` again somewhere private.");
                 }
                 session.confirm(&cfg.data_dir).await?;
                 println!();
                 println!("  Paired.");
+                if hitl::await_wake_target(&cfg.data_dir, Duration::from_secs(20)).await.unwrap_or(false) {
+                    println!("  Your phone will get a notification when an approval is waiting.");
+                } else {
+                    println!("  Notifications are not set up: open Zipher when your agent says it is waiting.");
+                }
                 match crate::wallet::checked_wallet_policy(&cfg.data_dir) {
                     Ok(p) => println!("  {}", what_reaches_the_phone(&p)),
                     Err(e) => println!("  Payments stay blocked until policy.toml is fixed: {e:#}"),
@@ -70,24 +75,30 @@ pub async fn cmd_pair(cfg: &Config, agent_name: &str, relay_url: Option<&str>, n
     }
 }
 
-/// The per-payment limit is checked before the approval threshold, so a policy
-/// can leave nothing for the phone to approve. Say so instead of promising it.
+/// The limits are checked before the phone is asked, so say what reaches it.
 fn what_reaches_the_phone(p: &zipher_engine::policy::SpendingPolicy) -> String {
     let zec = |zat: u64| format!("{} ZEC", zat as f64 / 1e8);
+    let raise = "Change it with: zipher policy set --field max_per_tx --value <zatoshis>";
+    if p.approve_every_payment {
+        return match p.max_per_tx {
+            0 => "Your agent now asks your phone before every payment.".into(),
+            max => format!("Your agent now asks your phone before every payment. Payments above {} are refused without asking. {raise}", zec(max)),
+        };
+    }
     if p.approval_threshold == 0 {
-        return "No payment asks your phone yet: the approval threshold is off. Set it with: zipher policy set --field approval_threshold --value <zatoshis>".into();
+        return "No payment asks your phone: that is turned off. Turn it on with: zipher policy set --field approve_every_payment --value true".into();
     }
     if p.max_per_tx != 0 && p.max_per_tx <= p.approval_threshold {
         return format!(
-            "No payment asks your phone yet: payments above {} are refused before they reach the approval threshold of {}. Raise the limit with: zipher policy set --field max_per_tx --value <zatoshis>",
+            "No payment asks your phone: payments above {} are refused before they reach the approval threshold of {}. {raise}",
             zec(p.max_per_tx), zec(p.approval_threshold));
     }
-    format!("Sends above {} now ask your phone first. Smaller ones don't.", zec(p.approval_threshold))
+    format!("Your agent asks your phone before payments above {}, and pays smaller ones without asking.", zec(p.approval_threshold))
 }
 
 pub async fn cmd_unpair(cfg: &Config) -> Result<()> {
     hitl::unpair(&cfg.data_dir).await?;
-    println!("Unpaired. Sends above the approval threshold are refused until you pair again.");
+    println!("Unpaired. Nobody is asked any more: your agent can pay on its own up to the approval threshold, within your limits (`zipher policy show`). Larger payments are refused.");
     Ok(())
 }
 
@@ -98,9 +109,12 @@ mod tests {
 
     #[test]
     fn pairing_says_what_the_phone_will_be_asked() {
-        assert!(what_reaches_the_phone(&SpendingPolicy::cautious()).starts_with("No payment asks"));
-        assert!(what_reaches_the_phone(&SpendingPolicy::default()).starts_with("No payment asks"));
-        let raised = SpendingPolicy { max_per_tx: 10_000_000, ..SpendingPolicy::cautious() };
-        assert!(what_reaches_the_phone(&raised).starts_with("Sends above 0.05 ZEC"));
+        let says = |p: SpendingPolicy| what_reaches_the_phone(&p);
+        assert!(says(SpendingPolicy::cautious()).contains("every payment. Payments above 0.01 ZEC are refused"));
+        assert!(says(SpendingPolicy::default()).ends_with("every payment."));
+        let threshold = SpendingPolicy { approve_every_payment: false, ..SpendingPolicy::cautious() };
+        assert!(says(threshold.clone()).starts_with("No payment asks"));
+        assert!(says(SpendingPolicy { approval_threshold: 0, ..threshold.clone() }).starts_with("No payment asks"));
+        assert!(says(SpendingPolicy { max_per_tx: 10_000_000, ..threshold }).contains("payments above 0.05 ZEC"));
     }
 }

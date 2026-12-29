@@ -36,7 +36,7 @@ class _HitlAgentPageState extends State<HitlAgentPage> {
         title: const Text('Unpair this agent?'),
         content: Text(
             '${svc.agentName ?? 'The agent'} will no longer be able to ask for approvals. '
-            'Sends above its limit will be refused until you pair again.'),
+            'Its payments are refused until you run zipher pair or zipher unpair on your computer.'),
         actions: [
           TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Cancel')),
           TextButton(
@@ -76,15 +76,18 @@ class _HitlAgentPageState extends State<HitlAgentPage> {
 
   Widget _notPaired() => ListView(
         padding: const EdgeInsets.all(ZipherColors.pagePadding),
-        children: const [
-          Gap(ZipherSpacing.xl),
-          Center(child: HitlBadge(icon: Icons.smart_toy_outlined, color: ZipherColors.text40)),
-          Gap(ZipherSpacing.lg),
-          Text('No agent paired',
+        children: [
+          if (svc.pairAgain) ...const [
+            HitlNotice(text: 'Phone approvals were upgraded. Pair your agent again to keep approving its payments.'),
+          ],
+          const Gap(ZipherSpacing.xl),
+          const Center(child: HitlBadge(icon: Icons.smart_toy_outlined, color: ZipherColors.text40)),
+          const Gap(ZipherSpacing.lg),
+          const Text('No agent paired',
               textAlign: TextAlign.center,
               style: TextStyle(color: ZipherColors.text90, fontSize: 20, fontWeight: FontWeight.w700)),
-          Gap(ZipherSpacing.sm),
-          Text.rich(
+          const Gap(ZipherSpacing.sm),
+          const Text.rich(
             TextSpan(children: [
               TextSpan(text: 'Run '),
               TextSpan(
@@ -95,7 +98,7 @@ class _HitlAgentPageState extends State<HitlAgentPage> {
                       color: ZipherColors.text90)),
               TextSpan(
                   text: ' on your computer and scan the code with Zipher. '
-                      'Your agent will then ask this phone before larger payments.'),
+                      'Your agent will then ask this phone before it pays.'),
             ]),
             textAlign: TextAlign.center,
             style: TextStyle(color: ZipherColors.text60, fontSize: 15, height: 1.4),
@@ -126,10 +129,21 @@ class _HitlAgentPageState extends State<HitlAgentPage> {
               Text(_since(), style: const TextStyle(color: ZipherColors.text60, fontSize: 14)),
             ]),
             const Gap(ZipherSpacing.lg),
+            ValueListenableBuilder<String?>(
+              valueListenable: svc.problem,
+              builder: (context, problem, _) => problem == null
+                  ? const SizedBox.shrink()
+                  : Padding(
+                      padding: const EdgeInsets.only(bottom: ZipherSpacing.md), child: HitlNotice(text: problem)),
+            ),
+            if (!svc.usesDefaultRelay && svc.relayHost != null) ...[
+              HitlNotice(text: 'Connected through its own relay: ${svc.relayHost}.'),
+              const Gap(ZipherSpacing.md),
+            ],
             HitlCard(
               padding: const EdgeInsets.all(ZipherSpacing.md),
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: const [
-                _Fact(icon: Icons.check_circle_outline_rounded, text: 'Can ask you to approve sends above its limit.'),
+                _Fact(icon: Icons.check_circle_outline_rounded, text: 'Asks you to approve its payments.'),
                 _Fact(icon: Icons.block_rounded, text: 'Can’t see your balance, your history or this wallet.'),
                 _Fact(icon: Icons.block_rounded, text: 'Can’t send from this phone or change its settings.'),
                 _Fact(icon: Icons.lock_rounded, text: 'Requests are end-to-end encrypted; only this phone can read them.'),

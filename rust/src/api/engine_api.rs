@@ -2046,46 +2046,78 @@ fn report_to_ffi(r: engine::ironwood_v2::ProgressReport) -> IronwoodSdkProgress 
 }
 
 // ---------------------------------------------------------------------------
-// Agent approvals (HITL relay, protocol v1) — phone side
+// Agent approvals (HITL relay, protocol v2) — phone side
 // ---------------------------------------------------------------------------
 //
-// Secrets crossing this boundary (`keys_hex`, `pairing_json`) must be kept in
-// platform secure storage by the caller and never logged.
+// Secrets crossing this boundary (`pairing_json`, `staged_json`) must never be
+// logged. Keep `pairing_json` in platform secure storage and `staged_json` in
+// memory only. `state_dir` is the app documents directory (Tor state lives
+// under it); `use_tor` hides the phone's IP address from the relay.
+
+use zipher_engine::hitl;
 
 /// Shown to the user before they confirm pairing with an agent.
 pub struct HitlPairingPreview {
-    pub relay_url: String,
+    pub relay_host: String,
+    /// False when the code points at a relay other than Zipher's own.
+    pub default_relay: bool,
     pub agent_name: String,
     /// Must match the code printed by `zipher pair` on the agent.
     pub check_code: String,
 }
 
 pub fn hitl_preview_pairing(uri: String) -> Result<HitlPairingPreview> {
-    let p = zipher_engine::hitl::phone_preview_pairing(&uri)?;
-    Ok(HitlPairingPreview { relay_url: p.relay_url, agent_name: p.agent_name, check_code: p.check_code })
+    let p = hitl::phone_preview_pairing(&uri)?;
+    Ok(HitlPairingPreview {
+        relay_host: p.relay_host,
+        default_relay: p.default_relay,
+        agent_name: p.agent_name,
+        check_code: p.check_code,
+    })
 }
 
-/// New phone keys (hex). Store in secure storage.
-pub fn hitl_generate_phone_keys() -> String {
-    zipher_engine::hitl::phone_generate_keys()
+/// A pairing waiting for the operator's answer on the computer.
+pub struct HitlStagedPairing {
+    /// Six digits both screens must show.
+    pub code: String,
+    /// Pass to [`hitl_finish_pairing`].
+    pub staged_json: String,
 }
 
-/// Complete a pairing the user confirmed. Returns the pairing record (JSON,
-/// contains the phone's relay token) for secure storage.
-/// `state_dir` is the app documents directory (Tor state lives under it);
-/// `use_tor` routes relay traffic over Tor so the relay never sees the phone's IP.
-pub async fn hitl_complete_pairing(uri: String, keys_hex: String, state_dir: String, use_tor: bool) -> Result<String> {
-    let route = zipher_engine::hitl::PhoneRoute { state_dir: &state_dir, use_tor };
-    let pairing = zipher_engine::hitl::phone_complete_pairing(&uri, &keys_hex, &route).await?;
-    Ok(serde_json::to_string(&pairing)?)
+/// Answer a pairing code the user confirmed. Every pairing gets fresh keys.
+pub async fn hitl_begin_pairing(uri: String, state_dir: String, use_tor: bool) -> Result<HitlStagedPairing> {
+    let route = hitl::PhoneRoute { state_dir: &state_dir, use_tor };
+    let staged = hitl::phone_begin_pairing(&uri, &route).await?;
+    Ok(HitlStagedPairing { code: staged.code.clone(), staged_json: serde_json::to_string(&staged)? })
 }
 
-/// Six-digit code the phone shows after pairing. `zipher pair` asks the
-/// operator to confirm their terminal shows the same one, which catches
-/// someone else's phone answering a leaked pairing code.
-pub fn hitl_paired_code(pairing_json: String, keys_hex: String) -> Result<String> {
-    let pairing: zipher_engine::hitl::PhonePairing = serde_json::from_str(&pairing_json)?;
-    zipher_engine::hitl::phone_paired_code(&pairing, &keys_hex)
+/// Look once for the operator's answer. Returns the pairing to store when
+/// they confirmed, `None` while they have not answered, an error if refused.
+pub async fn hitl_finish_pairing(staged_json: String, state_dir: String, use_tor: bool) -> Result<Option<String>> {
+    let staged: hitl::StagedPairing = serde_json::from_str(&staged_json)?;
+    let route = hitl::PhoneRoute { state_dir: &state_dir, use_tor };
+    hitl::phone_finish_pairing(&staged, &route).await?.map(|p| p.to_json()).transpose()
+}
+
+/// What the app shows about a stored pairing, and its next form.
+pub struct HitlPairingInfo {
+    pub agent_name: String,
+    pub relay_host: String,
+    pub default_relay: bool,
+    /// Set when keys of past days were erased: store this instead.
+    pub updated_json: Option<String>,
+}
+
+/// Read a stored pairing. Fails if it is from an older version.
+pub fn hitl_open_pairing(pairing_json: String) -> Result<HitlPairingInfo> {
+    let mut p = hitl::PhonePairing::from_json(&pairing_json)?;
+    let updated_json = if p.erase_old_keys()? { Some(p.to_json()?) } else { None };
+    Ok(HitlPairingInfo {
+        agent_name: p.agent_name.clone(),
+        relay_host: p.relay_host()?.to_string(),
+        default_relay: p.relay_url == hitl::DEFAULT_RELAY_URL,
+        updated_json,
+    })
 }
 
 /// A decrypted approval request from the paired agent.
@@ -2093,38 +2125,51 @@ pub struct HitlRequest {
     pub approval_id: String,
     pub network: String,
     pub address: String,
+    /// The amount and recipient will be visible to everyone.
+    pub public_address: bool,
     pub amount: u64,
     pub fee: u64,
+    /// Written by the agent.
     pub memo: Option<String>,
+    /// Written by the agent.
     pub context_id: Option<String>,
     pub tool: String,
+    /// Set when this pays an invoice the wallet read from the payment service.
+    pub invoice_id: Option<String>,
+    /// Written by the shop.
+    pub shop: Option<String>,
+    /// Written by the shop.
+    pub item: Option<String>,
     pub created_at: u64,
     pub expires_at: u64,
     /// Pass back unchanged to [`hitl_submit_decision`].
     pub request_json: String,
 }
 
-pub async fn hitl_fetch_requests(
-    pairing_json: String,
-    keys_hex: String,
-    state_dir: String,
-    use_tor: bool,
-) -> Result<Vec<HitlRequest>> {
-    let pairing: zipher_engine::hitl::PhonePairing = serde_json::from_str(&pairing_json)?;
-    let route = zipher_engine::hitl::PhoneRoute { state_dir: &state_dir, use_tor };
-    let reqs = zipher_engine::hitl::phone_fetch_requests(&pairing, &keys_hex, &route).await?;
+pub async fn hitl_fetch_requests(pairing_json: String, state_dir: String, use_tor: bool) -> Result<Vec<HitlRequest>> {
+    let pairing = hitl::PhonePairing::from_json(&pairing_json)?;
+    let route = hitl::PhoneRoute { state_dir: &state_dir, use_tor };
+    let reqs = hitl::phone_fetch_requests(&pairing, &route).await?;
     reqs.into_iter()
         .map(|r| {
             let request_json = serde_json::to_string(&r)?;
+            let (invoice_id, shop, item) = match r.purchase {
+                Some(p) => (Some(p.invoice_id), p.shop, p.item),
+                None => (None, None, None),
+            };
             Ok(HitlRequest {
                 approval_id: r.approval_id,
                 network: r.network,
+                public_address: hitl::is_public_address(&r.address),
                 address: r.address,
                 amount: r.amount,
                 fee: r.fee,
                 memo: r.memo,
                 context_id: r.context_id,
                 tool: r.tool,
+                invoice_id,
+                shop,
+                item,
                 created_at: r.created_at,
                 expires_at: r.expires_at,
                 request_json,
@@ -2137,36 +2182,35 @@ pub async fn hitl_fetch_requests(
 /// full request and passed the app's auth barrier.
 pub async fn hitl_submit_decision(
     pairing_json: String,
-    keys_hex: String,
     request_json: String,
     approved: bool,
     state_dir: String,
     use_tor: bool,
 ) -> Result<()> {
-    let pairing: zipher_engine::hitl::PhonePairing = serde_json::from_str(&pairing_json)?;
-    let request: zipher_engine::hitl::ApprovalRequest = serde_json::from_str(&request_json)?;
-    let route = zipher_engine::hitl::PhoneRoute { state_dir: &state_dir, use_tor };
-    zipher_engine::hitl::phone_submit_decision(&pairing, &keys_hex, &request, approved, &route).await
+    let pairing = hitl::PhonePairing::from_json(&pairing_json)?;
+    let request: hitl::ApprovalRequest = serde_json::from_str(&request_json)?;
+    let route = hitl::PhoneRoute { state_dir: &state_dir, use_tor };
+    hitl::phone_submit_decision(&pairing, &request, approved, &route).await
 }
 
-/// Register (or, with `apns_token` None, clear) content-free wake-up pushes
-/// for today's and the coming week's mailboxes.
-pub async fn hitl_set_push(
+/// Tell the agent, encrypted, where to send wake-ups; `apns_token` None means
+/// no wake-ups.
+pub async fn hitl_set_wake(
     pairing_json: String,
     apns_token: Option<String>,
     sandbox: bool,
     state_dir: String,
     use_tor: bool,
 ) -> Result<()> {
-    let pairing: zipher_engine::hitl::PhonePairing = serde_json::from_str(&pairing_json)?;
-    let route = zipher_engine::hitl::PhoneRoute { state_dir: &state_dir, use_tor };
-    zipher_engine::hitl::phone_set_push(&pairing, &route, apns_token.as_deref().map(|t| (t, sandbox))).await
+    let pairing = hitl::PhonePairing::from_json(&pairing_json)?;
+    let route = hitl::PhoneRoute { state_dir: &state_dir, use_tor };
+    hitl::phone_set_wake(&pairing, &route, apns_token.as_deref().map(|t| (t, sandbox))).await
 }
 
 pub async fn hitl_unpair(pairing_json: String, state_dir: String, use_tor: bool) -> Result<()> {
-    let pairing: zipher_engine::hitl::PhonePairing = serde_json::from_str(&pairing_json)?;
-    let route = zipher_engine::hitl::PhoneRoute { state_dir: &state_dir, use_tor };
-    zipher_engine::hitl::phone_unpair(&pairing, &route).await
+    let pairing = hitl::PhonePairing::from_json(&pairing_json)?;
+    let route = hitl::PhoneRoute { state_dir: &state_dir, use_tor };
+    hitl::phone_unpair(&pairing, &route).await
 }
 
 // ---------------------------------------------------------------------------

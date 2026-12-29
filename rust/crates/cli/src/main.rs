@@ -471,7 +471,7 @@ enum PolicyCmd {
     /// Display the current spending policy
     Show,
 
-    /// Set a policy field (e.g., max_per_tx, daily_limit, min_spend_interval_ms, approval_threshold, require_context_id)
+    /// Set a policy field (e.g., max_per_tx, daily_limit, min_spend_interval_ms, approval_threshold, approve_every_payment, require_context_id)
     Set {
         /// Field name
         #[arg(long)]

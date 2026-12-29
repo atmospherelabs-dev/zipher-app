@@ -166,6 +166,20 @@ pub(crate) async fn store_pending_send(
     )
 }
 
+/// Identifies the proposal waiting to be signed, if there is one.
+pub fn pending_revision() -> Option<u64> {
+    PENDING_SEND.lock().ok()?.as_ref().map(|p| p.revision)
+}
+
+/// Forget the proposal with this revision, if it is still the one waiting.
+pub fn drop_pending_send(revision: u64) {
+    if let Ok(mut pending) = PENDING_SEND.lock() {
+        if pending.as_ref().is_some_and(|p| p.revision == revision) {
+            *pending = None;
+        }
+    }
+}
+
 /// Keep the pending review signable while the owner decides on their phone.
 pub fn hold_pending_review(lifetime: std::time::Duration) -> Result<()> {
     PENDING_SEND
@@ -592,10 +606,12 @@ pub async fn propose_send(
     let to = Address::try_from_zcash_address(&params, zaddr.clone())
         .map_err(|e| anyhow::anyhow!("Address conversion: {:?}", e))?;
 
-    let is_transparent_dest = matches!(to, Address::Transparent(_));
-
+    // Dropping the memo silently would pay something other than was reviewed.
+    if matches!(to, Address::Transparent(_) | Address::Tex(_)) && memo.as_ref().is_some_and(|m| !m.is_empty()) {
+        anyhow::bail!("A transparent address cannot receive a memo. Remove the memo, or ask for a shielded address.");
+    }
     let memo_bytes = match &memo {
-        Some(m) if !m.is_empty() && !is_transparent_dest => {
+        Some(m) if !m.is_empty() => {
             use std::str::FromStr;
             use zcash_protocol::memo::{Memo, MemoBytes};
             Some(MemoBytes::from(
@@ -606,11 +622,6 @@ pub async fn propose_send(
     };
 
     let confirmations = ConfirmationsPolicy::MIN;
-
-    info!(
-        "Preparing send proposal to {}...",
-        &address[..address.len().min(20)]
-    );
 
     if is_max {
         let proposal = propose_send_max_transfer::<_, _, _, std::convert::Infallible>(
@@ -634,11 +645,7 @@ pub async fn propose_send(
 
         let (send_amount, fee) = proposal_totals(&proposal)?;
 
-        info!(
-            "Proposal ready: {:.8} ZEC + {:.8} ZEC fee",
-            send_amount as f64 / 1e8,
-            fee as f64 / 1e8
-        );
+        info!("Proposal ready");
         store_pending_send(proposal, fee_snapshot).await?;
         Ok((send_amount, fee, true))
     } else {
@@ -663,19 +670,7 @@ pub async fn propose_send(
         })?;
 
         let (_, fee) = proposal_totals(&proposal)?;
-        if priority {
-            info!(
-                "Priority proposal ready: {:.8} ZEC + {:.8} ZEC fee (10x marginal fee)",
-                amount as f64 / 1e8,
-                fee as f64 / 1e8
-            );
-        } else {
-            info!(
-                "Proposal ready: {:.8} ZEC + {:.8} ZEC fee",
-                amount as f64 / 1e8,
-                fee as f64 / 1e8
-            );
-        }
+        info!("Proposal ready");
         store_pending_send(proposal, fee_snapshot).await?;
         Ok((amount, fee, true))
     }
@@ -714,7 +709,7 @@ pub struct SendOutcome {
 /// Returns the txid only when a server accepted the transaction. Callers that
 /// retry on error rely on a failed broadcast not being resubmitted later.
 pub async fn confirm_send(seed_phrase: &SecretString) -> Result<String> {
-    let outcome = build_and_broadcast(seed_phrase, false).await?;
+    let outcome = build_and_broadcast(seed_phrase, false, None).await?;
     match outcome.status {
         BroadcastStatus::Accepted => Ok(outcome.txid),
         // The network may have it all the same: name it, so that it can be looked up.
@@ -730,8 +725,20 @@ pub async fn confirm_send(seed_phrase: &SecretString) -> Result<String> {
 /// later resubmission: a late delivery could reach an invoice after it expired.
 /// Unlike it, an unconfirmed broadcast still reports the txid. An error means
 /// nothing was broadcast.
-pub async fn confirm_send_outcome(seed_phrase: &SecretString) -> Result<SendOutcome> {
-    build_and_broadcast(seed_phrase, false).await
+///
+/// Signs only the proposal with this `revision`, and only until `not_after`
+/// (Unix seconds) when given: the moment an approval of it runs out.
+pub async fn confirm_reviewed_send(
+    seed_phrase: &SecretString,
+    revision: u64,
+    not_after: Option<u64>,
+) -> Result<SendOutcome> {
+    build_and_broadcast(seed_phrase, false, Some(ReviewedOnly { revision, not_after })).await
+}
+
+struct ReviewedOnly {
+    revision: u64,
+    not_after: Option<u64>,
 }
 
 /// Step 2 for interactive wallets. An error means nothing was created. Once the
@@ -739,17 +746,24 @@ pub async fn confirm_send_outcome(seed_phrase: &SecretString) -> Result<SendOutc
 /// so a dropped connection cannot strand it, and the outcome says which of the
 /// three network answers was observed.
 pub async fn confirm_send_detailed(seed_phrase: &SecretString) -> Result<SendOutcome> {
-    build_and_broadcast(seed_phrase, true).await
+    build_and_broadcast(seed_phrase, true, None).await
 }
 
 async fn build_and_broadcast(
     seed_phrase: &SecretString,
     save_before_broadcast: bool,
+    only: Option<ReviewedOnly>,
 ) -> Result<SendOutcome> {
     info!("Signing and broadcasting transaction...");
 
     let pending = {
         let mut lock = PENDING_SEND.lock().unwrap();
+        if let (Some(only), Some(pending)) = (&only, lock.as_ref()) {
+            anyhow::ensure!(
+                pending.revision == only.revision,
+                "INVALID_PROPOSAL: the payment changed after it was reviewed; nothing was sent"
+            );
+        }
         lock.take()
             .ok_or_else(|| anyhow::anyhow!("No pending proposal — call propose_send first"))?
     };
@@ -783,6 +797,16 @@ async fn build_and_broadcast(
 
     let prover = load_prover_from_path(&db_data_path)?;
     let spending_keys = SpendingKeys::from_unified_spending_key(usk);
+
+    if let Some(not_after) = only.and_then(|o| o.not_after) {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(u64::MAX, |d| d.as_secs());
+        anyhow::ensure!(
+            now <= not_after,
+            "INVALID_PROPOSAL: the approval expired before signing; nothing was sent. Propose the payment again."
+        );
+    }
 
     let txids = create_proposed_transactions::<
         _,

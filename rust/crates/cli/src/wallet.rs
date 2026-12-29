@@ -187,36 +187,15 @@ pub async fn cmd_wallet_init(cfg: &Config) -> Result<()> {
 }
 
 pub fn checked_wallet_policy(data_dir: &str) -> Result<zipher_engine::policy::SpendingPolicy> {
-    let path = std::path::Path::new(data_dir).join("policy.toml");
-    match std::fs::symlink_metadata(&path) {
-        Ok(metadata) => {
-            if !metadata.is_file() || metadata.file_type().is_symlink() {
-                anyhow::bail!("policy.toml must be a regular file. Existing policy and recovery material are unchanged.");
-            }
-            zipher_engine::policy::load_policy_checked(data_dir)
-                .map_err(|_| anyhow::anyhow!("Cannot read or parse policy.toml. Fix the existing file first; it was not overwritten."))
-        }
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            Ok(zipher_engine::policy::SpendingPolicy::cautious())
-        }
-        Err(error) => Err(error.into()),
-    }
+    zipher_engine::policy::load_policy_checked(data_dir).map_err(|_| {
+        anyhow::anyhow!("Cannot read policy.toml, which must be a regular file. Fix the existing file first; it was not overwritten.")
+    })
 }
 
 fn ensure_wallet_policy(data_dir: &str) -> Result<zipher_engine::policy::SpendingPolicy> {
     let policy = checked_wallet_policy(data_dir)?;
-    let path = std::path::Path::new(data_dir).join("policy.toml");
-    // Never replace an operator's policy, including one created concurrently.
-    match std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(path)
-    {
-        Ok(mut file) => file.write_all(toml::to_string_pretty(&policy)?.as_bytes())?,
-        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
-            return checked_wallet_policy(data_dir)
-        }
-        Err(error) => return Err(error.into()),
+    if !std::path::Path::new(data_dir).join("policy.toml").exists() {
+        zipher_engine::policy::save_policy(data_dir, &policy)?;
     }
     Ok(policy)
 }

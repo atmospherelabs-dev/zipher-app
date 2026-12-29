@@ -903,67 +903,59 @@ Future<void> engineIronwoodSdkCancel() =>
 Future<HitlPairingPreview> hitlPreviewPairing({required String uri}) =>
     RustLib.instance.api.crateApiEngineApiHitlPreviewPairing(uri: uri);
 
-/// New phone keys (hex). Store in secure storage.
-Future<String> hitlGeneratePhoneKeys() =>
-    RustLib.instance.api.crateApiEngineApiHitlGeneratePhoneKeys();
-
-/// Complete a pairing the user confirmed. Returns the pairing record (JSON,
-/// contains the phone's relay token) for secure storage.
-/// `state_dir` is the app documents directory (Tor state lives under it);
-/// `use_tor` routes relay traffic over Tor so the relay never sees the phone's IP.
-Future<String> hitlCompletePairing(
+/// Answer a pairing code the user confirmed. Every pairing gets fresh keys.
+Future<HitlStagedPairing> hitlBeginPairing(
         {required String uri,
-        required String keysHex,
         required String stateDir,
         required bool useTor}) =>
-    RustLib.instance.api.crateApiEngineApiHitlCompletePairing(
-        uri: uri, keysHex: keysHex, stateDir: stateDir, useTor: useTor);
+    RustLib.instance.api.crateApiEngineApiHitlBeginPairing(
+        uri: uri, stateDir: stateDir, useTor: useTor);
 
-/// Six-digit code the phone shows after pairing. `zipher pair` asks the
-/// operator to confirm their terminal shows the same one, which catches
-/// someone else's phone answering a leaked pairing code.
-Future<String> hitlPairedCode(
-        {required String pairingJson, required String keysHex}) =>
-    RustLib.instance.api.crateApiEngineApiHitlPairedCode(
-        pairingJson: pairingJson, keysHex: keysHex);
+/// Look once for the operator's answer. Returns the pairing to store when
+/// they confirmed, `None` while they have not answered, an error if refused.
+Future<String?> hitlFinishPairing(
+        {required String stagedJson,
+        required String stateDir,
+        required bool useTor}) =>
+    RustLib.instance.api.crateApiEngineApiHitlFinishPairing(
+        stagedJson: stagedJson, stateDir: stateDir, useTor: useTor);
+
+/// Read a stored pairing. Fails if it is from an older version.
+Future<HitlPairingInfo> hitlOpenPairing({required String pairingJson}) =>
+    RustLib.instance.api
+        .crateApiEngineApiHitlOpenPairing(pairingJson: pairingJson);
 
 Future<List<HitlRequest>> hitlFetchRequests(
         {required String pairingJson,
-        required String keysHex,
         required String stateDir,
         required bool useTor}) =>
     RustLib.instance.api.crateApiEngineApiHitlFetchRequests(
-        pairingJson: pairingJson,
-        keysHex: keysHex,
-        stateDir: stateDir,
-        useTor: useTor);
+        pairingJson: pairingJson, stateDir: stateDir, useTor: useTor);
 
 /// Sign and send the user's decision. Call only after the user reviewed the
 /// full request and passed the app's auth barrier.
 Future<void> hitlSubmitDecision(
         {required String pairingJson,
-        required String keysHex,
         required String requestJson,
         required bool approved,
         required String stateDir,
         required bool useTor}) =>
     RustLib.instance.api.crateApiEngineApiHitlSubmitDecision(
         pairingJson: pairingJson,
-        keysHex: keysHex,
         requestJson: requestJson,
         approved: approved,
         stateDir: stateDir,
         useTor: useTor);
 
-/// Register (or, with `apns_token` None, clear) content-free wake-up pushes
-/// for today's and the coming week's mailboxes.
-Future<void> hitlSetPush(
+/// Tell the agent, encrypted, where to send wake-ups; `apns_token` None means
+/// no wake-ups.
+Future<void> hitlSetWake(
         {required String pairingJson,
         String? apnsToken,
         required bool sandbox,
         required String stateDir,
         required bool useTor}) =>
-    RustLib.instance.api.crateApiEngineApiHitlSetPush(
+    RustLib.instance.api.crateApiEngineApiHitlSetWake(
         pairingJson: pairingJson,
         apnsToken: apnsToken,
         sandbox: sandbox,
@@ -2383,30 +2375,72 @@ class EvmSwapQuoteResult {
           tokenTransferProxy == other.tokenTransferProxy;
 }
 
+/// What the app shows about a stored pairing, and its next form.
+class HitlPairingInfo {
+  final String agentName;
+  final String relayHost;
+  final bool defaultRelay;
+
+  /// Set when keys of past days were erased: store this instead.
+  final String? updatedJson;
+
+  const HitlPairingInfo({
+    required this.agentName,
+    required this.relayHost,
+    required this.defaultRelay,
+    this.updatedJson,
+  });
+
+  @override
+  int get hashCode =>
+      agentName.hashCode ^
+      relayHost.hashCode ^
+      defaultRelay.hashCode ^
+      updatedJson.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is HitlPairingInfo &&
+          runtimeType == other.runtimeType &&
+          agentName == other.agentName &&
+          relayHost == other.relayHost &&
+          defaultRelay == other.defaultRelay &&
+          updatedJson == other.updatedJson;
+}
+
 /// Shown to the user before they confirm pairing with an agent.
 class HitlPairingPreview {
-  final String relayUrl;
+  final String relayHost;
+
+  /// False when the code points at a relay other than Zipher's own.
+  final bool defaultRelay;
   final String agentName;
 
   /// Must match the code printed by `zipher pair` on the agent.
   final String checkCode;
 
   const HitlPairingPreview({
-    required this.relayUrl,
+    required this.relayHost,
+    required this.defaultRelay,
     required this.agentName,
     required this.checkCode,
   });
 
   @override
   int get hashCode =>
-      relayUrl.hashCode ^ agentName.hashCode ^ checkCode.hashCode;
+      relayHost.hashCode ^
+      defaultRelay.hashCode ^
+      agentName.hashCode ^
+      checkCode.hashCode;
 
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
       other is HitlPairingPreview &&
           runtimeType == other.runtimeType &&
-          relayUrl == other.relayUrl &&
+          relayHost == other.relayHost &&
+          defaultRelay == other.defaultRelay &&
           agentName == other.agentName &&
           checkCode == other.checkCode;
 }
@@ -2416,11 +2450,27 @@ class HitlRequest {
   final String approvalId;
   final String network;
   final String address;
+
+  /// The amount and recipient will be visible to everyone.
+  final bool publicAddress;
   final BigInt amount;
   final BigInt fee;
+
+  /// Written by the agent.
   final String? memo;
+
+  /// Written by the agent.
   final String? contextId;
   final String tool;
+
+  /// Set when this pays an invoice the wallet read from the payment service.
+  final String? invoiceId;
+
+  /// Written by the shop.
+  final String? shop;
+
+  /// Written by the shop.
+  final String? item;
   final BigInt createdAt;
   final BigInt expiresAt;
 
@@ -2431,11 +2481,15 @@ class HitlRequest {
     required this.approvalId,
     required this.network,
     required this.address,
+    required this.publicAddress,
     required this.amount,
     required this.fee,
     this.memo,
     this.contextId,
     required this.tool,
+    this.invoiceId,
+    this.shop,
+    this.item,
     required this.createdAt,
     required this.expiresAt,
     required this.requestJson,
@@ -2446,11 +2500,15 @@ class HitlRequest {
       approvalId.hashCode ^
       network.hashCode ^
       address.hashCode ^
+      publicAddress.hashCode ^
       amount.hashCode ^
       fee.hashCode ^
       memo.hashCode ^
       contextId.hashCode ^
       tool.hashCode ^
+      invoiceId.hashCode ^
+      shop.hashCode ^
+      item.hashCode ^
       createdAt.hashCode ^
       expiresAt.hashCode ^
       requestJson.hashCode;
@@ -2463,14 +2521,43 @@ class HitlRequest {
           approvalId == other.approvalId &&
           network == other.network &&
           address == other.address &&
+          publicAddress == other.publicAddress &&
           amount == other.amount &&
           fee == other.fee &&
           memo == other.memo &&
           contextId == other.contextId &&
           tool == other.tool &&
+          invoiceId == other.invoiceId &&
+          shop == other.shop &&
+          item == other.item &&
           createdAt == other.createdAt &&
           expiresAt == other.expiresAt &&
           requestJson == other.requestJson;
+}
+
+/// A pairing waiting for the operator's answer on the computer.
+class HitlStagedPairing {
+  /// Six digits both screens must show.
+  final String code;
+
+  /// Pass to [`hitl_finish_pairing`].
+  final String stagedJson;
+
+  const HitlStagedPairing({
+    required this.code,
+    required this.stagedJson,
+  });
+
+  @override
+  int get hashCode => code.hashCode ^ stagedJson.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is HitlStagedPairing &&
+          runtimeType == other.runtimeType &&
+          code == other.code &&
+          stagedJson == other.stagedJson;
 }
 
 class IronwoodDenomGroup {

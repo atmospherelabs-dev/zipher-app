@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
@@ -9,32 +9,37 @@ use serde::{Deserialize, Serialize};
 // Policy config (persisted as TOML)
 // ---------------------------------------------------------------------------
 
+/// A field missing from the file takes its value from
+/// [`SpendingPolicy::cautious`]: leaving a line out must not lift a limit.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default = "SpendingPolicy::cautious")]
 pub struct SpendingPolicy {
     /// Maximum zatoshis per single transaction (0 = unlimited)
-    #[serde(default)]
     pub max_per_tx: u64,
 
     /// Rolling 24-hour spending cap in zatoshis (0 = unlimited)
-    #[serde(default)]
     pub daily_limit: u64,
 
     /// Minimum milliseconds between consecutive confirm_send calls
-    #[serde(default)]
     pub min_spend_interval_ms: u64,
 
     /// If true, every propose_send must include a context_id
-    #[serde(default)]
     pub require_context_id: bool,
 
     /// Amount in zatoshis above which APPROVAL_REQUIRED is returned
     /// (0 = no approval threshold)
-    #[serde(default)]
     pub approval_threshold: u64,
 
+    /// With a paired phone, an agent's payments all need its approval,
+    /// whatever their amount.
+    pub approve_every_payment: bool,
+
     /// If non-empty, only these destination addresses are permitted
-    #[serde(default)]
     pub allowlist: Vec<String>,
+
+    /// Set for one check when `approve_every_payment` applies. Never saved.
+    #[serde(skip)]
+    pub ask_always: bool,
 }
 
 impl Default for SpendingPolicy {
@@ -45,7 +50,9 @@ impl Default for SpendingPolicy {
             min_spend_interval_ms: 0,
             require_context_id: false,
             approval_threshold: 0,
+            approve_every_payment: true,
             allowlist: Vec::new(),
+            ask_always: false,
         }
     }
 }
@@ -105,6 +112,10 @@ impl std::fmt::Display for PolicyViolation {
                 f,
                 "CONTEXT_REQUIRED: policy requires a context_id for every spend"
             ),
+            Self::ApprovalRequired { threshold: 0, .. } => write!(
+                f,
+                "APPROVAL_REQUIRED: every payment needs the owner's approval on their paired phone"
+            ),
             Self::ApprovalRequired { amount, threshold } => write!(
                 f,
                 "APPROVAL_REQUIRED: amount {} exceeds approval threshold {}",
@@ -133,93 +144,6 @@ pub fn record_confirm() {
 }
 
 // ---------------------------------------------------------------------------
-// Pending approval (HITL)
-// ---------------------------------------------------------------------------
-
-const APPROVAL_TTL: Duration = Duration::from_secs(300); // 5 minutes
-
-#[derive(Debug, Clone, Serialize)]
-pub struct PendingApproval {
-    pub id: String,
-    pub address: String,
-    pub amount: u64,
-    pub memo: Option<String>,
-    pub context_id: Option<String>,
-    #[serde(skip)]
-    pub created_at: Instant,
-    /// Seconds remaining before this approval expires.
-    pub expires_in_secs: u64,
-}
-
-impl PendingApproval {
-    pub fn is_expired(&self) -> bool {
-        self.created_at.elapsed() > APPROVAL_TTL
-    }
-
-    pub fn remaining_secs(&self) -> u64 {
-        APPROVAL_TTL
-            .as_secs()
-            .saturating_sub(self.created_at.elapsed().as_secs())
-    }
-}
-
-static PENDING_APPROVAL: Mutex<Option<PendingApproval>> = Mutex::new(None);
-
-/// Store a pending approval for a transaction that exceeded the approval threshold.
-/// Returns the generated approval ID.
-pub fn store_pending_approval(
-    address: &str,
-    amount: u64,
-    memo: Option<String>,
-    context_id: Option<String>,
-) -> String {
-    let id = format!("apr_{:08x}", rand::random::<u32>());
-    let pending = PendingApproval {
-        id: id.clone(),
-        address: address.to_string(),
-        amount,
-        memo,
-        context_id,
-        created_at: Instant::now(),
-        expires_in_secs: APPROVAL_TTL.as_secs(),
-    };
-    *PENDING_APPROVAL.lock().unwrap() = Some(pending);
-    id
-}
-
-/// Take a pending approval by ID (consuming it). Returns None if expired or wrong ID.
-pub fn take_pending_approval(approval_id: &str) -> Option<PendingApproval> {
-    let mut guard = PENDING_APPROVAL.lock().unwrap();
-    match guard.as_ref() {
-        Some(p) if p.id == approval_id && !p.is_expired() => guard.take(),
-        Some(p) if p.is_expired() => {
-            *guard = None;
-            None
-        }
-        _ => None,
-    }
-}
-
-/// Peek at the current pending approval without consuming it.
-pub fn get_pending_approval() -> Option<PendingApproval> {
-    let guard = PENDING_APPROVAL.lock().unwrap();
-    match guard.as_ref() {
-        Some(p) if !p.is_expired() => {
-            let mut snapshot = p.clone();
-            snapshot.expires_in_secs = p.remaining_secs();
-            Some(snapshot)
-        }
-        Some(_) => None,
-        None => None,
-    }
-}
-
-/// Clear any pending approval (e.g. on policy change or manual cancel).
-pub fn clear_pending_approval() {
-    *PENDING_APPROVAL.lock().unwrap() = None;
-}
-
-// ---------------------------------------------------------------------------
 // Policy file I/O
 // ---------------------------------------------------------------------------
 
@@ -243,17 +167,26 @@ impl SpendingPolicy {
 /// Signing must distinguish an absent policy from an unreadable/corrupt one.
 /// Absent means [`SpendingPolicy::cautious`]; unreadable is an error.
 pub fn load_policy_checked(data_dir: &str) -> Result<SpendingPolicy> {
-    match std::fs::read_to_string(policy_path(data_dir)) {
-        Ok(contents) => Ok(toml::from_str(&contents)?),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(SpendingPolicy::cautious()),
-        Err(e) => Err(e.into()),
+    let path = policy_path(data_dir);
+    if !crate::private_file::exists(&path)? {
+        return Ok(SpendingPolicy::cautious());
     }
+    Ok(toml::from_str(&std::fs::read_to_string(&path)?)?)
+}
+
+/// The rules for an agent acting on its own. With a paired phone it must ask
+/// for every payment, unless the operator turned that off. A pairing that
+/// cannot be read is an error: it must not read as "nobody to ask".
+pub fn load_agent_policy(data_dir: &str) -> Result<SpendingPolicy> {
+    let mut policy = load_policy_checked(data_dir)?;
+    policy.ask_always = crate::hitl::is_paired(data_dir)? && policy.approve_every_payment;
+    Ok(policy)
 }
 
 pub fn save_policy(data_dir: &str, policy: &SpendingPolicy) -> Result<()> {
     let path = policy_path(data_dir);
-    let contents = toml::to_string_pretty(policy)?;
-    std::fs::write(&path, contents)?;
+    crate::private_file::exists(&path)?;
+    crate::private_file::replace(&path, toml::to_string_pretty(policy)?.as_bytes())?;
     Ok(())
 }
 
@@ -303,6 +236,10 @@ pub fn check_proposal(
         });
     }
 
+    if policy.ask_always {
+        return Err(PolicyViolation::ApprovalRequired { amount, threshold: 0 });
+    }
+
     if policy.approval_threshold > 0 && amount > policy.approval_threshold {
         return Err(PolicyViolation::ApprovalRequired {
             amount,
@@ -345,5 +282,43 @@ mod missing_policy_tests {
         assert!(check_proposal(&policy, "u1x", 1_000_000, &None, 0).is_ok());
         assert!(check_proposal(&policy, "u1x", 1_000_001, &None, 0).is_err());
         assert!(check_proposal(&policy, "u1x", 1_000_000, &None, 9_500_000).is_err());
+    }
+
+    #[test]
+    fn a_line_left_out_of_the_policy_keeps_its_limit() {
+        let dir = std::env::temp_dir().join(format!("zipher-part-policy-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let d = dir.to_str().unwrap();
+        std::fs::write(dir.join("policy.toml"), "max_per_tx = 0\n").unwrap();
+        let policy = load_policy_checked(d).unwrap();
+        assert_eq!(policy.max_per_tx, 0, "turned off on purpose");
+        assert_eq!(policy.daily_limit, SpendingPolicy::cautious().daily_limit);
+        assert!(policy.approve_every_payment);
+
+        let changed = SpendingPolicy { approve_every_payment: false, ask_always: true, ..policy };
+        save_policy(d, &changed).unwrap();
+        let back = load_policy_checked(d).unwrap();
+        assert!(!back.approve_every_payment && !back.ask_always);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(dir.join("policy.toml")).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+            // A link could swap the rules for a file someone else writes.
+            std::fs::rename(dir.join("policy.toml"), dir.join("elsewhere.toml")).unwrap();
+            std::os::unix::fs::symlink(dir.join("elsewhere.toml"), dir.join("policy.toml")).unwrap();
+            assert!(load_policy_checked(d).is_err());
+            assert!(save_policy(d, &changed).is_err());
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_paired_phone_is_asked_for_every_payment() {
+        let policy = SpendingPolicy { ask_always: true, ..SpendingPolicy::cautious() };
+        let ask = check_proposal(&policy, "u1x", 1, &None, 0).unwrap_err();
+        assert!(matches!(ask, PolicyViolation::ApprovalRequired { .. }) && ask.to_string().contains("APPROVAL_REQUIRED"));
+        // The limits still come first: the phone is not asked past them.
+        assert!(matches!(check_proposal(&policy, "u1x", 1_000_001, &None, 0), Err(PolicyViolation::PerTxExceeded { .. })));
     }
 }

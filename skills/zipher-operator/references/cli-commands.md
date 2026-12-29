@@ -100,7 +100,7 @@ Set a policy field.
 ```
 zipher-cli policy set --field <FIELD> --value <VALUE>
 ```
-Fields: `max_per_tx`, `daily_limit`, `min_spend_interval_ms`, `approval_threshold`, `require_context_id`
+Fields: `max_per_tx`, `daily_limit`, `min_spend_interval_ms`, `approval_threshold`, `approve_every_payment`, `require_context_id`
 
 ### policy add-allowlist
 Add an address to the spending allowlist.
