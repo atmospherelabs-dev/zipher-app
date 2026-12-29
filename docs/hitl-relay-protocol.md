@@ -39,7 +39,9 @@ owner's (in the Zipher app). Neither side gains any access to the other.
 **Trust boundary.** Approval protects against an agent that misbehaves through
 its tools (MCP or CLI). It does not protect against an agent that can run
 shell commands or write files as the same OS user as the wallet: such an
-agent can edit `policy.toml` or `hitl.json`, or read the wallet's own keys.
+agent can edit `policy.toml` or `hitl.json`, delete `audit.sqlite` (the record
+the daily limit is counted from, which then starts again from zero), or read
+the wallet's own keys.
 Run the wallet and MCP server as a separate OS user (or in a container) whose
 data directory the agent cannot write, and pair from your own terminal.
 

@@ -186,7 +186,7 @@ pub async fn cmd_wallet_init(cfg: &Config) -> Result<()> {
     Ok(())
 }
 
-fn checked_wallet_policy(data_dir: &str) -> Result<zipher_engine::policy::SpendingPolicy> {
+pub fn checked_wallet_policy(data_dir: &str) -> Result<zipher_engine::policy::SpendingPolicy> {
     let path = std::path::Path::new(data_dir).join("policy.toml");
     match std::fs::symlink_metadata(&path) {
         Ok(metadata) => {
@@ -194,17 +194,10 @@ fn checked_wallet_policy(data_dir: &str) -> Result<zipher_engine::policy::Spendi
                 anyhow::bail!("policy.toml must be a regular file. Existing policy and recovery material are unchanged.");
             }
             zipher_engine::policy::load_policy_checked(data_dir)
-                .map_err(|_| anyhow::anyhow!("Cannot read or parse policy.toml. Fix the existing policy before initializing or restoring; it was not overwritten."))
+                .map_err(|_| anyhow::anyhow!("Cannot read or parse policy.toml. Fix the existing file first; it was not overwritten."))
         }
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            Ok(zipher_engine::policy::SpendingPolicy {
-                max_per_tx: 1_000_000,
-                daily_limit: 10_000_000,
-                approval_threshold: 5_000_000,
-                require_context_id: false,
-                min_spend_interval_ms: 0,
-                allowlist: Vec::new(),
-            })
+            Ok(zipher_engine::policy::SpendingPolicy::cautious())
         }
         Err(error) => Err(error.into()),
     }
@@ -344,6 +337,12 @@ pub async fn cmd_wallet_delete(cfg: &Config, confirm: bool) -> Result<()> {
     Ok(())
 }
 
+/// The engine keeps following the chain after it catches up, so `sync start`
+/// decides itself when it is done: one whole pass, and nothing left to scan.
+fn sync_finished(completed_pass: bool, synced: u32, latest: u32) -> bool {
+    completed_pass && synced > 0 && synced >= latest
+}
+
 pub async fn cmd_sync_start(cfg: &Config) -> Result<()> {
     auto_open(cfg).await?;
     zipher_engine::sync::start().await?;
@@ -389,7 +388,8 @@ pub async fn cmd_sync_start(cfg: &Config) -> Result<()> {
             break;
         }
 
-        if !p.is_syncing && p.synced_height > 0 && p.synced_height >= p.latest_height {
+        if sync_finished(zipher_engine::sync::has_completed_pass(), p.synced_height, p.latest_height) {
+            zipher_engine::sync::stop().await;
             if cfg.human {
                 eprintln!("\nFully synced at height {}.", p.synced_height);
             }
@@ -397,10 +397,11 @@ pub async fn cmd_sync_start(cfg: &Config) -> Result<()> {
         }
 
         if !p.is_syncing && !zipher_engine::sync::is_running() {
-            if cfg.human {
-                eprintln!("\nSync finished.");
-            }
-            break;
+            zipher_engine::wallet::close().await;
+            anyhow::bail!(
+                "Sync stopped before reaching the chain tip: {}",
+                p.connection_error.as_deref().unwrap_or("unknown error")
+            );
         }
     }
 
@@ -439,19 +440,27 @@ pub async fn cmd_sync_status(cfg: &Config) -> Result<()> {
     Ok(())
 }
 
+fn balance_total(b: &zipher_engine::types::WalletBalance) -> u64 {
+    b.sapling + b.orchard + b.ironwood + b.transparent
+}
+
 pub async fn cmd_balance(cfg: &Config) -> Result<()> {
     sync_if_needed(cfg).await?;
     let balance = zipher_engine::query::get_wallet_balance().await?;
 
     print_ok(&balance, cfg.human, |b| {
-        let total = b.sapling + b.orchard + b.transparent;
+        let total = balance_total(b);
         let total_zec = total as f64 / 1e8;
         println!("Balance: {:.8} ZEC ({} zat)", total_zec, total);
         println!();
+        println!("  Shielded (Ironwood): {} zat", b.ironwood);
         println!("  Shielded (Orchard):  {} zat", b.orchard);
         println!("  Shielded (Sapling):  {} zat", b.sapling);
         println!("  Transparent:         {} zat", b.transparent);
-        let pending = b.unconfirmed_sapling + b.unconfirmed_orchard + b.unconfirmed_transparent;
+        let pending = b.unconfirmed_sapling
+            + b.unconfirmed_orchard
+            + b.unconfirmed_ironwood
+            + b.unconfirmed_transparent;
         if pending > 0 {
             println!();
             println!("  Pending:             {} zat", pending);
@@ -562,7 +571,7 @@ pub async fn cmd_transactions(cfg: &Config, limit: usize) -> Result<()> {
     Ok(())
 }
 
-fn checked_send_policy(
+pub fn checked_send_policy(
     data_dir: &str,
     address: &str,
     amount: u64,
@@ -576,8 +585,7 @@ fn checked_send_policy(
     let spent = zipher_engine::audit::daily_spent(data_dir)?;
     zipher_engine::policy::check_proposal(&policy, address, total, context_id, spent)
         .map_err(|violation| anyhow::anyhow!("{violation}"))?;
-    zipher_engine::policy::check_rate_limit(&policy)
-        .map_err(|violation| anyhow::anyhow!("{violation}"))?;
+    zipher_engine::audit::check_spend_interval(data_dir, &policy)?;
     Ok(policy)
 }
 
@@ -1203,5 +1211,27 @@ mod credential_storage_tests {
                 .count(),
             1
         );
+    }
+}
+
+#[cfg(test)]
+mod sync_and_balance_tests {
+    use super::*;
+
+    #[test]
+    fn sync_start_ends_only_after_a_whole_pass_reaches_the_tip() {
+        assert!(sync_finished(true, 100, 100));
+        assert!(!sync_finished(false, 100, 100), "memos may still be missing");
+        assert!(!sync_finished(true, 99, 100));
+        assert!(!sync_finished(true, 0, 0));
+    }
+
+    #[test]
+    fn balance_counts_every_pool() {
+        let b = zipher_engine::types::WalletBalance {
+            transparent: 1, sapling: 20, orchard: 300, ironwood: 4000,
+            ..Default::default()
+        };
+        assert_eq!(balance_total(&b), 4321);
     }
 }

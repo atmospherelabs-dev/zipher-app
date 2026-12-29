@@ -58,8 +58,11 @@ pub async fn cmd_pair(cfg: &Config, agent_name: &str, relay_url: Option<&str>, n
                 }
                 session.confirm(&cfg.data_dir).await?;
                 println!();
-                println!("  Paired. Sends above your approval threshold now ask your phone first.");
-                println!("  Set the threshold with: zipher policy set approval_threshold <zatoshis>");
+                println!("  Paired.");
+                match crate::wallet::checked_wallet_policy(&cfg.data_dir) {
+                    Ok(p) => println!("  {}", what_reaches_the_phone(&p)),
+                    Err(e) => println!("  Payments stay blocked until policy.toml is fixed: {e:#}"),
+                }
                 return Ok(());
             }
             PairingProgress::Expired => bail!("The pairing code expired. Run `zipher pair` again."),
@@ -67,8 +70,37 @@ pub async fn cmd_pair(cfg: &Config, agent_name: &str, relay_url: Option<&str>, n
     }
 }
 
+/// The per-payment limit is checked before the approval threshold, so a policy
+/// can leave nothing for the phone to approve. Say so instead of promising it.
+fn what_reaches_the_phone(p: &zipher_engine::policy::SpendingPolicy) -> String {
+    let zec = |zat: u64| format!("{} ZEC", zat as f64 / 1e8);
+    if p.approval_threshold == 0 {
+        return "No payment asks your phone yet: the approval threshold is off. Set it with: zipher policy set --field approval_threshold --value <zatoshis>".into();
+    }
+    if p.max_per_tx != 0 && p.max_per_tx <= p.approval_threshold {
+        return format!(
+            "No payment asks your phone yet: payments above {} are refused before they reach the approval threshold of {}. Raise the limit with: zipher policy set --field max_per_tx --value <zatoshis>",
+            zec(p.max_per_tx), zec(p.approval_threshold));
+    }
+    format!("Sends above {} now ask your phone first. Smaller ones don't.", zec(p.approval_threshold))
+}
+
 pub async fn cmd_unpair(cfg: &Config) -> Result<()> {
     hitl::unpair(&cfg.data_dir).await?;
     println!("Unpaired. Sends above the approval threshold are refused until you pair again.");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use zipher_engine::policy::SpendingPolicy;
+
+    #[test]
+    fn pairing_says_what_the_phone_will_be_asked() {
+        assert!(what_reaches_the_phone(&SpendingPolicy::cautious()).starts_with("No payment asks"));
+        assert!(what_reaches_the_phone(&SpendingPolicy::default()).starts_with("No payment asks"));
+        let raised = SpendingPolicy { max_per_tx: 10_000_000, ..SpendingPolicy::cautious() };
+        assert!(what_reaches_the_phone(&raised).starts_with("Sends above 0.05 ZEC"));
+    }
 }

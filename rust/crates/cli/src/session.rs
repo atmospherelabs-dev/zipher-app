@@ -2,6 +2,7 @@ use anyhow::Result;
 use serde::Serialize;
 
 use crate::helpers::*;
+use crate::spend::{require_policy, Spend};
 use crate::{print_ok, Config};
 
 pub async fn cmd_session_open(
@@ -12,88 +13,27 @@ pub async fn cmd_session_open(
     pay_to: String,
     context_id: Option<String>,
 ) -> Result<()> {
+    require_policy(cfg)?;
     // Refuse an unusable token store before any deposit or wallet operation.
     zipher_engine::session::validate_session_storage(&cfg.data_dir)?;
+    let spend = Spend {
+        action: "session_open",
+        to: &pay_to,
+        payee: &pay_to,
+        amount: deposit,
+        memo: Some(format!("zipher:session:{}", merchant_id)),
+        context_id: &context_id,
+    };
+    spend.check(&cfg.data_dir, deposit, 0)?;
     ensure_sapling_params(&cfg.data_dir).await?;
     sync_if_needed(cfg).await?;
 
-    let memo = format!("zipher:session:{}", merchant_id);
-
-    auto_open(cfg).await?;
-    let policy = zipher_engine::policy::load_policy(&cfg.data_dir);
-    let daily_spent = zipher_engine::audit::daily_spent(&cfg.data_dir).unwrap_or(0);
-    if let Err(violation) =
-        zipher_engine::policy::check_proposal(&policy, &pay_to, deposit, &context_id, daily_spent)
-    {
-        zipher_engine::audit::log_event(
-            &cfg.data_dir,
-            "session_open",
-            Some(&pay_to),
-            Some(deposit),
-            None,
-            context_id.as_deref(),
-            None,
-            Some(&violation.to_string()),
-        )
-        .ok();
-        return Err(anyhow::anyhow!("{}", violation));
-    }
-    if let Err(violation) = zipher_engine::policy::check_rate_limit(&policy) {
-        zipher_engine::audit::log_event(
-            &cfg.data_dir,
-            "session_open",
-            Some(&pay_to),
-            Some(deposit),
-            None,
-            context_id.as_deref(),
-            None,
-            Some(&violation.to_string()),
-        )
-        .ok();
-        return Err(anyhow::anyhow!("{}", violation));
-    }
-
-    let (send_amount, fee, _) =
-        zipher_engine::send::propose_send(&pay_to, deposit, Some(memo), false, false).await?;
-
-    let seed = read_seed(&cfg.data_dir)?;
-    let txid = match zipher_engine::send::confirm_send(&seed).await {
-        Ok(txid) => {
-            zipher_engine::policy::record_confirm();
-            zipher_engine::audit::log_event(
-                &cfg.data_dir,
-                "session_open",
-                Some(&pay_to),
-                Some(send_amount),
-                Some(fee),
-                context_id.as_deref(),
-                Some(&txid),
-                None,
-            )
-            .ok();
-            txid
-        }
-        Err(e) => {
-            zipher_engine::audit::log_event(
-                &cfg.data_dir,
-                "session_open",
-                Some(&pay_to),
-                Some(send_amount),
-                Some(fee),
-                context_id.as_deref(),
-                None,
-                Some(&format!("{:#}", e)),
-            )
-            .ok();
-            return Err(e);
-        }
-    };
-
-    delete_pending(&cfg.data_dir);
+    let txid = spend.send(cfg, |_| Ok(())).await?.txid;
 
     let session =
         zipher_engine::session::open_session(None, &txid, &merchant_id, &server_url, &cfg.data_dir)
-            .await?;
+            .await
+            .map_err(|e| anyhow::anyhow!("The deposit was sent as {txid}, but the session could not be opened: {e:#}. Do not deposit again before checking it with the merchant."))?;
 
     print_ok(&session, cfg.human, |s| {
         println!("Session opened.");

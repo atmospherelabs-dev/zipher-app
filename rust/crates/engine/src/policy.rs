@@ -227,22 +227,25 @@ fn policy_path(data_dir: &str) -> PathBuf {
     Path::new(data_dir).join("policy.toml")
 }
 
-pub fn load_policy(data_dir: &str) -> SpendingPolicy {
-    let path = policy_path(data_dir);
-    if !path.exists() {
-        return SpendingPolicy::default();
-    }
-    match std::fs::read_to_string(&path) {
-        Ok(contents) => toml::from_str(&contents).unwrap_or_default(),
-        Err(_) => SpendingPolicy::default(),
+impl SpendingPolicy {
+    /// What applies until the operator writes a policy. A missing file must
+    /// never mean "no limits": an agent would then be able to spend everything.
+    pub fn cautious() -> Self {
+        Self {
+            max_per_tx: 1_000_000,
+            daily_limit: 10_000_000,
+            approval_threshold: 5_000_000,
+            ..Self::default()
+        }
     }
 }
 
 /// Signing must distinguish an absent policy from an unreadable/corrupt one.
+/// Absent means [`SpendingPolicy::cautious`]; unreadable is an error.
 pub fn load_policy_checked(data_dir: &str) -> Result<SpendingPolicy> {
     match std::fs::read_to_string(policy_path(data_dir)) {
         Ok(contents) => Ok(toml::from_str(&contents)?),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(SpendingPolicy::default()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(SpendingPolicy::cautious()),
         Err(e) => Err(e.into()),
     }
 }
@@ -257,6 +260,11 @@ pub fn save_policy(data_dir: &str, policy: &SpendingPolicy) -> Result<()> {
 // ---------------------------------------------------------------------------
 // Policy enforcement
 // ---------------------------------------------------------------------------
+
+/// EVM addresses are the same in any letter case; every other address must match exactly.
+pub fn same_address(a: &str, b: &str) -> bool {
+    a == b || (a.starts_with("0x") && a.eq_ignore_ascii_case(b))
+}
 
 /// Check a proposed send against policy. Returns Ok(()) or the violation.
 pub fn check_proposal(
@@ -289,7 +297,7 @@ pub fn check_proposal(
         });
     }
 
-    if !policy.allowlist.is_empty() && !policy.allowlist.iter().any(|a| a == address) {
+    if !policy.allowlist.is_empty() && !policy.allowlist.iter().any(|a| same_address(a, address)) {
         return Err(PolicyViolation::AddressNotAllowed {
             address: address.to_string(),
         });
@@ -322,4 +330,20 @@ pub fn check_rate_limit(policy: &SpendingPolicy) -> std::result::Result<(), Poli
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod missing_policy_tests {
+    use super::*;
+
+    #[test]
+    fn a_missing_policy_file_still_limits_payments() {
+        let dir = std::env::temp_dir().join(format!("zipher-no-policy-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let policy = load_policy_checked(dir.to_str().unwrap()).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(check_proposal(&policy, "u1x", 1_000_000, &None, 0).is_ok());
+        assert!(check_proposal(&policy, "u1x", 1_000_001, &None, 0).is_err());
+        assert!(check_proposal(&policy, "u1x", 1_000_000, &None, 9_500_000).is_err());
+    }
 }

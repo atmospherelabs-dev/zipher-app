@@ -64,6 +64,8 @@ static SYNC_CANCEL: AtomicBool = AtomicBool::new(false);
 // Survives reconnect passes; reset only when a wallet starts a new sync session.
 static DOWNLOAD_BATCH_LIMIT: AtomicU32 = AtomicU32::new(u32::MAX);
 static SYNC_PASS_COUNTER: AtomicU32 = AtomicU32::new(0);
+/// Passes of this session that scanned and finished their follow-up work.
+static COMPLETED_PASSES: AtomicU32 = AtomicU32::new(0);
 
 // Stuck-reorg detection: if we see the same continuity error at the same
 // height repeatedly across passes without making any committed progress,
@@ -315,6 +317,7 @@ pub async fn start() -> Result<()> {
     {
         let mut p = SYNC_PROGRESS.lock().await;
         p.is_syncing = true;
+        COMPLETED_PASSES.store(0, Ordering::SeqCst);
         p.synced_height = 0;
         p.latest_height = 0;
         p.connection_error = None;
@@ -414,6 +417,13 @@ impl SyncTasks {
             }
         }
     }
+}
+
+/// Whether this session has finished a whole pass, memos and pending
+/// transactions included. Sync then keeps watching for new blocks, so
+/// `is_syncing` stays true until [`stop`].
+pub fn has_completed_pass() -> bool {
+    COMPLETED_PASSES.load(Ordering::SeqCst) > 0
 }
 
 pub fn is_running() -> bool {
@@ -700,6 +710,7 @@ async fn sync_forever(
                     p.connection_error = None;
                     p.phase = SYNC_PHASE_CAUGHT_UP.to_string();
                 }
+                COMPLETED_PASSES.fetch_add(1, Ordering::SeqCst);
                 emit_progress_event("phase_changed", None, None).await;
                 backoff_ms = 3_000;
                 consecutive_failures = 0;

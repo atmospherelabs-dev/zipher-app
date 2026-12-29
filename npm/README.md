@@ -13,25 +13,32 @@ Installs two binaries: `zipher` (CLI) and `zipher-mcp-server` (MCP server for AI
 ## Quick start
 
 ```bash
-# One-command setup: creates encrypted wallet, prints seed phrase + MCP config
+# The wallet's vault needs a passphrase. Set it from a secret manager or a
+# private terminal, not in a script or chat.
+export OWS_PASSPHRASE
+
+# Create the encrypted wallet and a cautious spending policy
 zipher wallet init
 
-# Check balance (auto-syncs)
-zipher balance
+zipher sync start
+zipher --human balance
 
-# Send ZEC
-zipher send --to <address> --amount 0.01
+# Send ZEC in two steps. Amounts are in zatoshis: 1000000 = 0.01 ZEC
+zipher send propose --to <address> --amount 1000000
+zipher send confirm
 
-# Pay any 402 paywall
+# Pay an API that answers 402 (x402 or MPP)
 zipher pay https://api.example.com/premium/weather
 
-# Cross-chain swap (ZEC → SOL, USDC, etc.)
-zipher swap quote --to SOL --amount 0.5
-zipher swap execute --to SOL --amount 0.5 --destination <solana-address>
+# Swap ZEC to another asset
+zipher swap quote --to USDC --chain base --amount 1000000 --recipient <address>
+zipher swap execute --to USDC --chain base --amount 1000000 --recipient <address>
 
-# Session-based payments (prepaid credit)
-zipher session open --url https://api.example.com --amount 0.1
-zipher session request --id <session-id> --endpoint /data
+# Merge many small notes, so that larger payments fit in one transaction
+zipher consolidate
+
+# Ask your phone before larger payments made through the MCP server
+zipher pair
 ```
 
 ## MCP server
@@ -48,32 +55,31 @@ For AI agent frameworks (Claude, Cursor, etc.), add to your MCP config:
 }
 ```
 
-The MCP server loads the wallet seed from the encrypted OWS vault created by `zipher wallet init`. No environment variables needed.
+The MCP server reads the wallet from the encrypted OWS vault created by `zipher wallet init`. It needs `OWS_PASSPHRASE` from the MCP host's secret storage; without it the read-only tools work and signing stays locked.
 
 ### MCP tools
 
 | Tool | Description |
 |------|-------------|
-| `wallet_status` | Balance, sync height, seed source, lock state |
-| `wallet_lock` / `wallet_unlock` | Clear seed from memory when not in use |
-| `propose_send` | Create a transaction proposal (policy-checked) |
-| `confirm_send` | Sign and broadcast a proposed transaction |
-| `approve_send` | Approve a transaction flagged for human review |
-| `get_pending_approval` | Check if a transaction is awaiting approval |
-| `pay_url` | Pay an x402 paywall in one step |
-| `session_open` / `session_request` | Prepaid session-based payments |
-| `swap_quote` / `swap_execute` | Cross-chain swaps via Near Intents |
-| `get_policy` / `set_policy` | View and update spending limits |
-| `cipherpay_create_invoice` | Create a CipherPay invoice (requires `CIPHERPAY_API_KEY`) |
-| `cipherpay_check_invoice` | Check invoice status by ID |
-| `cipherpay_balance` | Get merchant balance and stats (requires `CIPHERPAY_API_KEY`) |
+| `wallet_status` / `get_balance` / `sync_status` | Balance, sync height and lock state |
+| `wallet_lock` | Clear the seed from memory. The agent cannot unlock it again |
+| `propose_send` / `confirm_send` | Create a payment that fits the policy, then sign and send it |
+| `get_pending_approval` / `hitl_status` | See whether a payment waits for approval, and whether a phone is paired |
+| `pay_url` / `pay_x402` | Pay an x402 or MPP paywall |
+| `pay_invoice` | Pay a CipherPay invoice or checkout link, once |
+| `session_open` / `session_request` / `session_close` | Prepaid sessions |
+| `swap_quote` / `swap_execute` / `swap_status` | Swaps through Near Intents |
+| `shield_funds` | Move transparent ZEC into the shielded pool |
+| `cipherpay_create_invoice` / `cipherpay_check_invoice` / `cipherpay_balance` | Take payments with CipherPay |
+
+An agent cannot change the spending policy through MCP. Use `zipher policy` yourself.
 
 ### Security model
 
 - **Encrypted vault** — seed phrase encrypted at rest (OWS standard)
 - **Process hardening** — core dumps disabled, ptrace blocked
 - **Spending policies** — per-transaction limits, daily caps, address allowlists
-- **Human-in-the-loop** — transactions above threshold require explicit approval
+- **Phone approval** — with a paired Zipher phone, `propose_send` and `pay_invoice` above the threshold wait for your approval there. Without one they are refused. Paywalls, swaps and sessions above the threshold are always refused
 - **Audit logging** — every agent action logged with timestamps
 - **Lock/unlock** — seed cleared from memory when wallet is locked
 
@@ -88,7 +94,14 @@ approval_threshold = 5000000  # 0.05 ZEC requires human approval
 allowlist = []             # Empty = any address allowed
 ```
 
-Edit at `~/.zipher/mainnet/policy.toml` or use `set_policy` via MCP.
+With these defaults the per-transaction limit is below the approval threshold, so larger payments are refused rather than sent to your phone. To be asked instead, raise the limit:
+
+```bash
+zipher policy set --field max_per_tx --value 10000000
+zipher policy set --field daily_limit --value 20000000
+```
+
+The limits hold for every command that spends. If `policy.toml` cannot be read, payments stop.
 
 ## Supported platforms
 
