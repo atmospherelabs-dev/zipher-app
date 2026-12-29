@@ -1,23 +1,33 @@
 //! HTTP for the approval relay, over Tor by default.
 //!
 //! With Tor the relay never learns the agent's or the phone's IP address, so
-//! the daily mailboxes cannot be linked by network address. A route that asks
+//! the daily mailboxes cannot be linked by network address. Each mailbox gets
+//! its own circuits, so the relay cannot link two of them by a shared exit
+//! either. A route that asks
 //! for Tor never falls back to a direct connection. Loopback relays (local
 //! development and tests) are always reached directly.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::{anyhow, Context, Result};
 use bytes::Bytes;
 use http_body_util::{BodyExt, Full};
+use hyper::body::Incoming;
 use zcash_client_backend::tor;
+use zipher_hitl_protocol::{is_loopback_host, relay_host, ChannelId};
+
+type Circuits = VecDeque<((PathBuf, ChannelId), tor::Client)>;
+/// One isolated client per mailbox, reused while the mailbox is.
+static CIRCUITS: tokio::sync::Mutex<Circuits> = tokio::sync::Mutex::const_new(VecDeque::new());
+const MAX_CIRCUITS: usize = 32;
 
 static TOR_CLIENTS: tokio::sync::Mutex<Option<HashMap<PathBuf, tor::Client>>> = tokio::sync::Mutex::const_new(None);
 
 const TOR_BOOTSTRAP: Duration = Duration::from_secs(120);
 const DIRECT_TIMEOUT: Duration = Duration::from_secs(10);
+const TOR_TIMEOUT: Duration = Duration::from_secs(30);
 /// Relay replies are small; refuse anything larger.
 const MAX_REPLY: usize = 256 * 1024;
 
@@ -49,10 +59,35 @@ pub enum Net {
     Tor(tor::Client),
 }
 
-fn is_loopback(url: &str) -> bool {
-    let rest = url.split("://").nth(1).unwrap_or("");
-    let host = rest.split(['/', ':']).next().unwrap_or("");
-    matches!(host, "localhost" | "127.0.0.1" | "[::1]")
+/// Stops reading once the reply is over the limit; the caller refuses it.
+async fn read_tor(mut body: Incoming) -> std::result::Result<Vec<u8>, tor::Error> {
+    let mut out = Vec::new();
+    while let Some(frame) = body.frame().await {
+        if let Ok(data) = frame.map_err(tor::http::HttpError::from)?.into_data() {
+            out.extend_from_slice(&data);
+            if out.len() > MAX_REPLY {
+                break;
+            }
+        }
+    }
+    Ok(out)
+}
+
+async fn tor_reply<F, E>(call: F) -> Result<Reply>
+where
+    F: std::future::Future<Output = std::result::Result<hyper::Response<Vec<u8>>, E>>,
+    E: std::fmt::Display,
+{
+    let resp = tokio::time::timeout(TOR_TIMEOUT, call)
+        .await
+        .map_err(|_| anyhow!("The relay did not answer over Tor in time"))?
+        .map_err(|e| anyhow!("Could not reach the relay over Tor: {e}"))?;
+    let status = resp.status().as_u16();
+    let body = resp.into_body();
+    if body.len() > MAX_REPLY {
+        return Err(anyhow!("The relay's reply is too large"));
+    }
+    Ok(Reply { status, body })
 }
 
 /// Tor state lives in `<state_dir>/tor-hitl`, separate from the wallet's own
@@ -79,23 +114,29 @@ async fn tor_client(state_dir: &Path) -> Result<tor::Client> {
 }
 
 impl Net {
-    /// Pick the route for `relay_url`.
-    pub async fn for_relay(relay_url: &str, use_tor: bool, state_dir: &Path) -> Result<Self> {
-        if use_tor && !is_loopback(relay_url) {
-            return Ok(Net::Tor(tor_client(state_dir).await?));
+    /// The route to one mailbox on `relay_url`.
+    pub async fn for_mailbox(relay_url: &str, use_tor: bool, state_dir: &Path, mailbox: &ChannelId) -> Result<Self> {
+        if !use_tor || is_loopback_host(relay_host(relay_url)?) {
+            return Ok(Net::Direct(
+                reqwest::Client::builder()
+                    .timeout(DIRECT_TIMEOUT)
+                    .redirect(reqwest::redirect::Policy::none())
+                    .build()
+                    .context("HTTP client")?,
+            ));
         }
-        Ok(Net::Direct(
-            reqwest::Client::builder().timeout(DIRECT_TIMEOUT).build().context("HTTP client")?,
-        ))
-    }
-
-    /// The same route on a fresh Tor circuit, so requests for different
-    /// mailboxes cannot be tied together by the circuit they share.
-    pub fn isolated(&self) -> Self {
-        match self {
-            Net::Direct(c) => Net::Direct(c.clone()),
-            Net::Tor(c) => Net::Tor(c.isolated_client()),
+        let base = tor_client(state_dir).await?;
+        let key = (state_dir.to_path_buf(), *mailbox);
+        let mut circuits = CIRCUITS.lock().await;
+        if let Some((_, client)) = circuits.iter().find(|(k, _)| *k == key) {
+            return Ok(Net::Tor(client.clone()));
         }
+        let client = base.isolated_client();
+        circuits.push_back((key, client.clone()));
+        if circuits.len() > MAX_CIRCUITS {
+            circuits.pop_front();
+        }
+        Ok(Net::Tor(client))
     }
 
     pub fn is_tor(&self) -> bool {
@@ -116,29 +157,34 @@ impl Net {
             }
             Net::Tor(client) => {
                 let uri: hyper::Uri = url.parse().context("relay URL")?;
-                let resp = client
-                    .http_get(
-                        uri,
-                        |b| match &auth {
-                            Some(a) => b.header("authorization", a.as_str()),
-                            None => b,
-                        },
-                        |body| async {
-                            Ok(body.collect().await.map_err(tor::http::HttpError::from)?.to_bytes().to_vec())
-                        },
-                        1,
-                        |r| r.is_err().then_some(tor::http::Retry::Isolated),
-                    )
-                    .await
-                    .map_err(|e| anyhow!("Could not reach the relay over Tor: {e}"))?;
-                let status = resp.status().as_u16();
-                let body = resp.into_body();
-                if body.len() > MAX_REPLY {
-                    return Err(anyhow!("The relay's reply is too large"));
-                }
-                Ok(Reply { status, body })
+                tor_reply(client.http_get(
+                    uri,
+                    |b| match &auth {
+                        Some(a) => b.header("authorization", a.as_str()),
+                        None => b,
+                    },
+                    read_tor,
+                    1,
+                    |r| r.is_err().then_some(tor::http::Retry::Isolated),
+                ))
+                .await
             }
         }
+    }
+
+    /// Send the same message until it gets through. Only for messages the relay
+    /// recognises when they arrive twice.
+    pub async fn post_again(&self, url: &str, bearer: &[u8; 32], json: Vec<u8>) -> Result<Reply> {
+        let mut last = None;
+        for wait in [0, 1, 3] {
+            tokio::time::sleep(Duration::from_secs(wait)).await;
+            match self.post(url, Some(bearer), Some(json.clone())).await {
+                Ok(r) if r.status < 500 => return Ok(r),
+                Ok(r) => last = Some(anyhow!("Relay returned {}", r.status)),
+                Err(e) => last = Some(e),
+            }
+        }
+        Err(last.expect("tried at least once"))
     }
 
     pub async fn post(&self, url: &str, bearer: Option<&[u8; 32]>, json: Option<Vec<u8>>) -> Result<Reply> {
@@ -160,31 +206,21 @@ impl Net {
                 let uri: hyper::Uri = url.parse().context("relay URL")?;
                 let has_body = json.is_some();
                 let body = Full::new(Bytes::from(json.unwrap_or_default()));
-                let resp = client
-                    .http_post(
-                        uri,
-                        |b| {
-                            let b = match &auth {
-                                Some(a) => b.header("authorization", a.as_str()),
-                                None => b,
-                            };
-                            if has_body { b.header("content-type", "application/json") } else { b }
-                        },
-                        body,
-                        |body| async {
-                            Ok(body.collect().await.map_err(tor::http::HttpError::from)?.to_bytes().to_vec())
-                        },
-                        0,
-                        |_| None,
-                    )
-                    .await
-                    .map_err(|e| anyhow!("Could not reach the relay over Tor: {e}"))?;
-                let status = resp.status().as_u16();
-                let body = resp.into_body();
-                if body.len() > MAX_REPLY {
-                    return Err(anyhow!("The relay's reply is too large"));
-                }
-                Ok(Reply { status, body })
+                tor_reply(client.http_post(
+                    uri,
+                    |b| {
+                        let b = match &auth {
+                            Some(a) => b.header("authorization", a.as_str()),
+                            None => b,
+                        };
+                        if has_body { b.header("content-type", "application/json") } else { b }
+                    },
+                    body,
+                    read_tor,
+                    0,
+                    |_| None,
+                ))
+                .await
             }
         }
     }

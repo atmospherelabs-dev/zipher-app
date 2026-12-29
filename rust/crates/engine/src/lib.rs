@@ -17,6 +17,7 @@ pub mod ows;
 pub mod payment;
 pub mod pending;
 pub mod policy;
+mod private_file;
 pub mod polymarket;
 pub mod query;
 pub mod research;

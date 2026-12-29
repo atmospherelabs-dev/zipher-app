@@ -1,4 +1,4 @@
-//! Zipher HITL relay protocol v1: pairing, end-to-end encrypted approval
+//! Zipher HITL relay protocol v2: pairing, end-to-end encrypted approval
 //! requests and phone-signed decisions. See `docs/hitl-relay-protocol.md`.
 //!
 //! The relay only ever sees `channel_id`, token hashes and opaque ciphertexts.
@@ -20,25 +20,34 @@ use subtle::ConstantTimeEq;
 use x25519_dalek::{PublicKey, StaticSecret};
 use zeroize::Zeroizing;
 
-pub const PROTOCOL: &str = "zipher-hitl-v1";
+pub const PROTOCOL: &str = "zipher-hitl-v2";
 /// Longest lifetime a request may claim, in seconds.
 pub const MAX_REQUEST_TTL_SECS: u64 = 600;
+/// How far the phone's clock may differ from the agent's when a decision is
+/// checked. The agent's own clock alone decides whether a request expired.
+pub const CLOCK_SLACK_SECS: u64 = 600;
 pub const MAX_ADDRESS_LEN: usize = 256;
 pub const MAX_MEMO_BYTES: usize = 512;
 pub const MAX_CONTEXT_LEN: usize = 128;
 pub const MAX_TOOL_LEN: usize = 64;
 pub const MAX_AGENT_NAME_LEN: usize = 64;
+pub const MAX_SHOP_LEN: usize = 96;
+pub const MAX_ITEM_LEN: usize = 192;
+pub const MAX_INVOICE_LEN: usize = 64;
 
 const PAIR_CHECK_PERSONAL: &[u8; 16] = b"ZipherHitlPairCk";
-const PAIRED_PERSONAL: &[u8; 16] = b"ZipherHitlPaired";
+const PAIRED_PERSONAL: &[u8; 16] = b"ZipherHitlPaird2";
+const TRANSCRIPT_PERSONAL: &[u8; 16] = b"ZipherHitlTrans2";
+const PROPOSAL_PERSONAL: &[u8; 16] = b"ZipherHitlApprv2";
 const POW_DOMAIN: &[u8] = b"zipher-relay-pow-v1";
-/// Work required to register a mailbox (about a million hashes). It keeps
-/// one client from filling the relay with channels; real clients register a
-/// few a day.
+/// Least work required to register a mailbox (about a million hashes). The
+/// relay asks for more while it is busy, up to [`MAX_POW_BITS`].
 pub const REGISTER_POW_BITS: u32 = 20;
-const PROPOSAL_PERSONAL: &[u8; 16] = b"ZipherHitlApprv1";
-const DECISION_DOMAIN: &[u8] = b"zipher-hitl-decision-v1";
-const PAIR_MAC_DOMAIN: &[u8] = b"zipher-hitl-pair-v1";
+/// Clients refuse to do more work than this, whatever a relay asks for.
+pub const MAX_POW_BITS: u32 = 26;
+const DECISION_DOMAIN: &[u8] = b"zipher-hitl-decision-v2";
+const PAIR_COMMIT_DOMAIN: &[u8] = b"zipher-hitl-pair-commit-v2";
+const PAIR_MAC_DOMAIN: &[u8] = b"zipher-hitl-pair-v2";
 
 pub type ChannelId = [u8; 16];
 
@@ -76,52 +85,118 @@ fn hkdf32(salt: &[u8], ikm: &[u8], info: &[u8]) -> Zeroizing<[u8; 32]> {
     out
 }
 
-/// Bearer tokens for each side, derived from the pairing secret.
+fn put(st: &mut blake2b_simd::State, bytes: &[u8]) {
+    st.update(&(bytes.len() as u32).to_le_bytes());
+    st.update(bytes);
+}
+
+fn put_opt(st: &mut blake2b_simd::State, v: &Option<String>) {
+    match v {
+        None => {
+            st.update(&[0]);
+        }
+        Some(s) => {
+            st.update(&[1]);
+            put(st, s.as_bytes());
+        }
+    }
+}
+
+fn hash32(personal: &[u8; 16]) -> blake2b_simd::State {
+    blake2b_simd::Params::new().hash_length(32).personal(personal).to_state()
+}
+
+/// Bearer tokens for each side of the pairing mailbox.
 pub struct ChannelTokens {
     pub agent: Zeroizing<[u8; 32]>,
     pub phone: Zeroizing<[u8; 32]>,
 }
 
-pub fn derive_tokens(channel_id: &ChannelId, pair_secret: &[u8; 32]) -> ChannelTokens {
-    ChannelTokens {
-        agent: hkdf32(channel_id, pair_secret, b"zipher-hitl-v1 agent-token"),
-        phone: hkdf32(channel_id, pair_secret, b"zipher-hitl-v1 phone-token"),
-    }
-}
-
 // ---------------------------------------------------------------------------
-// Daily channel rotation
+// Daily keys
 // ---------------------------------------------------------------------------
 
-/// Channels and tokens change every UTC day, so the relay sees an unrelated
-/// mailbox each day. Both sides derive them from a root only they know.
+/// Mailboxes, tokens and encryption keys change every UTC day.
 pub const EPOCH_SECS: u64 = 86_400;
+/// A gap longer than this means a broken clock, not a long absence.
+const MAX_EPOCH_JUMP: u64 = 3650;
 
 pub fn epoch_of(unix: u64) -> u64 {
     unix / EPOCH_SECS
 }
 
-/// One day's mailbox.
-pub struct EpochChannel {
+/// The oldest day that can still hold an open request.
+pub fn oldest_open_epoch(now: u64) -> u64 {
+    epoch_of(now.saturating_sub(MAX_REQUEST_TTL_SECS + 60))
+}
+
+/// The secret both sides keep after pairing. Each day's key is a one-way
+/// function of the day before, and old keys are erased, so keys stolen today
+/// do not open requests recorded earlier.
+#[derive(Clone)]
+pub struct DayChain {
+    epoch: u64,
+    key: Zeroizing<[u8; 32]>,
+}
+
+impl DayChain {
+    pub fn new(epoch: u64, key: [u8; 32]) -> Self {
+        Self { epoch, key: Zeroizing::new(key) }
+    }
+    /// The first day this chain can still open.
+    pub fn epoch(&self) -> u64 {
+        self.epoch
+    }
+    pub fn key(&self) -> &[u8; 32] {
+        &self.key
+    }
+
+    fn key_at(&self, epoch: u64) -> Result<Zeroizing<[u8; 32]>> {
+        ensure!(
+            epoch >= self.epoch,
+            "This device's clock moved backwards, and keys for that day are already erased. Fix the clock, or pair again."
+        );
+        ensure!(epoch - self.epoch <= MAX_EPOCH_JUMP, "This device's clock looks wrong. Fix it, or pair again.");
+        let mut key = self.key.clone();
+        for _ in self.epoch..epoch {
+            key = hkdf32(b"zipher-hitl-v2 chain", key.as_ref(), b"next day");
+        }
+        Ok(key)
+    }
+
+    /// Erase the keys of days before `epoch`. Returns whether anything changed
+    /// and must be saved.
+    pub fn advance_to(&mut self, epoch: u64) -> Result<bool> {
+        if epoch <= self.epoch {
+            return Ok(false);
+        }
+        self.key = self.key_at(epoch)?;
+        self.epoch = epoch;
+        Ok(true)
+    }
+
+    pub fn day(&self, epoch: u64) -> Result<DayKeys> {
+        let key = self.key_at(epoch)?;
+        let derive = |what: &[u8]| hkdf32(b"zipher-hitl-v2 day", key.as_ref(), what);
+        let mut channel_id = [0u8; 16];
+        channel_id.copy_from_slice(&derive(b"channel")[..16]);
+        Ok(DayKeys {
+            channel_id,
+            agent_token: derive(b"agent-token"),
+            phone_token: derive(b"phone-token"),
+            to_phone: derive(b"agent->phone"),
+            to_agent: derive(b"phone->agent"),
+        })
+    }
+}
+
+/// One day's mailbox and encryption keys.
+pub struct DayKeys {
     pub channel_id: ChannelId,
     pub agent_token: Zeroizing<[u8; 32]>,
     pub phone_token: Zeroizing<[u8; 32]>,
-}
-
-pub fn epoch_channel(root: &[u8; 32], epoch: u64) -> EpochChannel {
-    let label = |what: &str| {
-        let mut info = format!("zipher-hitl-v1 {what} ").into_bytes();
-        info.extend_from_slice(&epoch.to_le_bytes());
-        info
-    };
-    let id = hkdf32(b"zipher-hitl-v1 rotation", root, &label("channel"));
-    let mut channel_id = [0u8; 16];
-    channel_id.copy_from_slice(&id[..16]);
-    EpochChannel {
-        channel_id,
-        agent_token: hkdf32(b"zipher-hitl-v1 rotation", root, &label("agent-token")),
-        phone_token: hkdf32(b"zipher-hitl-v1 rotation", root, &label("phone-token")),
-    }
+    to_phone: Zeroizing<[u8; 32]>,
+    to_agent: Zeroizing<[u8; 32]>,
 }
 
 // ---------------------------------------------------------------------------
@@ -129,9 +204,11 @@ pub fn epoch_channel(root: &[u8; 32], epoch: u64) -> EpochChannel {
 // ---------------------------------------------------------------------------
 
 /// What the agent shows as a QR code. It contains the pairing secret, so it
-/// must only be displayed locally and never sent to the relay.
+/// must only be displayed locally and never sent to the relay. Once pairing
+/// has finished it opens nothing.
 #[derive(Clone)]
 pub struct PairingOffer {
+    /// The relay's origin, e.g. `https://relay.example`.
     pub relay_url: String,
     pub channel_id: ChannelId,
     pub agent_public: [u8; 32],
@@ -139,47 +216,59 @@ pub struct PairingOffer {
     pub agent_name: String,
 }
 
-/// The agent's long-lived X25519 secret.
+/// The agent's X25519 secret for one pairing. It is dropped once paired.
 pub struct AgentSecret(StaticSecret);
 
 impl AgentSecret {
     pub fn generate() -> Self {
         Self(StaticSecret::from(random::<32>()))
     }
-    pub fn from_bytes(bytes: [u8; 32]) -> Self {
-        Self(StaticSecret::from(bytes))
-    }
-    pub fn to_bytes(&self) -> Zeroizing<[u8; 32]> {
-        Zeroizing::new(self.0.to_bytes())
-    }
     pub fn public(&self) -> [u8; 32] {
         PublicKey::from(&self.0).to_bytes()
     }
 }
 
-/// Validate a relay URL: HTTPS, or plain HTTP only to a loopback host.
-pub fn validate_relay_url(url: &str) -> Result<()> {
+/// Check a relay origin and return its host: `https://host[:port]`, or plain
+/// HTTP to this machine for development. Paths, user names and queries are
+/// refused so the host shown to the owner is the host contacted.
+pub fn relay_host(url: &str) -> Result<&str> {
     ensure!(url.len() <= 200, "relay URL too long");
-    ensure!(!url.chars().any(|c| c.is_whitespace() || c.is_control()), "invalid relay URL");
-    if let Some(rest) = url.strip_prefix("https://") {
-        ensure!(!rest.is_empty() && !rest.contains('@'), "invalid relay URL");
-        return Ok(());
-    }
-    if let Some(rest) = url.strip_prefix("http://") {
-        let host = rest.split(['/', ':']).next().unwrap_or("");
+    let (rest, tls) = match (url.strip_prefix("https://"), url.strip_prefix("http://")) {
+        (Some(rest), _) => (rest, true),
+        (_, Some(rest)) => (rest, false),
+        _ => bail!("relay must use https"),
+    };
+    let (host, port) = if let Some(v6) = rest.strip_prefix("[::1]") {
+        ("[::1]", v6.strip_prefix(':').or(if v6.is_empty() { None } else { Some("") }))
+    } else {
+        match rest.split_once(':') {
+            Some((host, port)) => (host, Some(port)),
+            None => (rest, None),
+        }
+    };
+    if let Some(port) = port {
         ensure!(
-            matches!(host, "localhost" | "127.0.0.1" | "[::1]"),
-            "relay must use https"
+            port.bytes().all(|b| b.is_ascii_digit()) && port.parse::<u16>().is_ok_and(|p| p > 0),
+            "invalid relay URL"
         );
-        return Ok(());
     }
-    bail!("relay must use https")
+    ensure!(
+        host == "[::1]"
+            || (!host.is_empty() && host.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')),
+        "invalid relay URL"
+    );
+    ensure!(tls || is_loopback_host(host), "relay must use https");
+    Ok(host)
+}
+
+pub fn is_loopback_host(host: &str) -> bool {
+    matches!(host, "localhost" | "127.0.0.1" | "[::1]")
 }
 
 fn validate_agent_name(name: &str) -> Result<()> {
     ensure!(!name.trim().is_empty(), "agent name is empty");
     ensure!(name.chars().count() <= MAX_AGENT_NAME_LEN, "agent name too long");
-    ensure!(!name.chars().any(char::is_control), "agent name has control characters");
+    ensure!(!name.chars().any(misleading_char), "agent name has hidden or control characters");
     Ok(())
 }
 
@@ -214,10 +303,11 @@ fn pct_decode(s: &str) -> Result<String> {
 
 impl PairingOffer {
     pub fn new(relay_url: &str, agent_name: &str, agent: &AgentSecret) -> Result<Self> {
-        validate_relay_url(relay_url)?;
+        let relay_url = relay_url.trim_end_matches('/');
+        relay_host(relay_url)?;
         validate_agent_name(agent_name)?;
         Ok(Self {
-            relay_url: relay_url.trim_end_matches('/').to_string(),
+            relay_url: relay_url.to_string(),
             channel_id: random(),
             agent_public: agent.public(),
             pair_secret: Zeroizing::new(random()),
@@ -226,24 +316,22 @@ impl PairingOffer {
     }
 
     pub fn tokens(&self) -> ChannelTokens {
-        derive_tokens(&self.channel_id, &self.pair_secret)
-    }
-
-    /// The long-term secret both sides keep after pairing. The pairing
-    /// secret itself is discarded.
-    pub fn rotation_root(&self) -> Zeroizing<[u8; 32]> {
-        hkdf32(&self.channel_id, self.pair_secret.as_ref(), b"zipher-hitl-v1 root")
+        ChannelTokens {
+            agent: hkdf32(&self.channel_id, self.pair_secret.as_ref(), b"zipher-hitl-v2 agent-token"),
+            phone: hkdf32(&self.channel_id, self.pair_secret.as_ref(), b"zipher-hitl-v2 phone-token"),
+        }
     }
 
     /// Six-digit code shown by both the agent and the phone before pairing.
-    /// It proves the phone scanned this terminal's code, not someone else's.
+    /// It catches scanning the wrong terminal's code by mistake. Only the
+    /// second code, [`Paired::code`], protects against an attacker.
     pub fn check_code(&self) -> String {
         six_digits(PAIR_CHECK_PERSONAL, &[&self.channel_id, &self.agent_public])
     }
 
     pub fn to_uri(&self) -> String {
         format!(
-            "zipher://pair?v=1&r={}&c={}&k={}&s={}&n={}",
+            "zipher://pair?v=2&r={}&c={}&k={}&s={}&n={}",
             pct_encode(&self.relay_url),
             b64(&self.channel_id),
             b64(&self.agent_public),
@@ -271,9 +359,13 @@ impl PairingOffer {
             ensure!(slot.is_none(), "duplicate pairing parameter");
             *slot = Some(value.to_string());
         }
-        ensure!(v.as_deref() == Some("1"), "unsupported pairing version; update Zipher");
+        match v.as_deref() {
+            Some("2") => {}
+            Some("1") => bail!("This code comes from an older Zipher on your computer. Update it, then pair again."),
+            _ => bail!("This code needs a newer Zipher. Update the app, then pair again."),
+        }
         let relay_url = pct_decode(&r.ok_or_else(|| anyhow!("missing relay"))?)?;
-        validate_relay_url(&relay_url)?;
+        relay_host(&relay_url)?;
         let agent_name = pct_decode(&n.ok_or_else(|| anyhow!("missing agent name"))?)?;
         validate_agent_name(&agent_name)?;
         Ok(Self {
@@ -285,20 +377,39 @@ impl PairingOffer {
         })
     }
 
-    fn transcript_mac(&self, phone: &PhonePublic) -> [u8; 32] {
+    /// Proof that a pairing message comes from someone who saw the QR code.
+    /// It keeps strangers out; it does not identify the owner's phone.
+    fn mac(&self, step: &[u8], parts: &[&[u8]]) -> [u8; 32] {
         let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(self.pair_secret.as_ref())
             .expect("HMAC accepts any key length");
-        mac.update(PAIR_MAC_DOMAIN);
-        mac.update(&self.channel_id);
-        mac.update(&self.agent_public);
-        mac.update(&phone.x25519);
-        mac.update(&phone.ed25519);
+        for part in [PAIR_MAC_DOMAIN, step, &self.channel_id, &self.agent_public].into_iter().chain(parts.iter().copied()) {
+            mac.update(&(part.len() as u32).to_le_bytes());
+            mac.update(part);
+        }
         mac.finalize().into_bytes().into()
+    }
+
+    fn check_mac(&self, step: &[u8], parts: &[&[u8]], got: &str) -> Result<()> {
+        let got: [u8; 32] = unb64(got)?;
+        ensure!(bool::from(got.ct_eq(&self.mac(step, parts))), "pairing message failed verification");
+        Ok(())
+    }
+
+    fn commitment(&self, phone: &PhonePublic, nonce: &[u8; 32]) -> [u8; 32] {
+        Sha256::new()
+            .chain_update(PAIR_COMMIT_DOMAIN)
+            .chain_update(self.channel_id)
+            .chain_update(self.agent_public)
+            .chain_update(phone.x25519)
+            .chain_update(phone.ed25519)
+            .chain_update(nonce)
+            .finalize()
+            .into()
     }
 }
 
-/// The phone's keys: X25519 for encryption and Ed25519 for signing decisions.
-/// Both belong in platform secure storage.
+/// The phone's keys for one pairing: X25519 for the key agreement, dropped
+/// once paired, and Ed25519 for signing decisions, kept in secure storage.
 pub struct PhoneKeys {
     x: StaticSecret,
     sign: SigningKey,
@@ -317,24 +428,29 @@ impl PhoneKeys {
             sign: SigningKey::from_bytes(&random::<32>()),
         }
     }
-    /// 64 bytes: X25519 secret followed by the Ed25519 seed.
-    pub fn to_bytes(&self) -> Zeroizing<[u8; 64]> {
-        let mut out = Zeroizing::new([0u8; 64]);
-        out[..32].copy_from_slice(&self.x.to_bytes());
-        out[32..].copy_from_slice(&self.sign.to_bytes());
-        out
-    }
-    pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
-        ensure!(bytes.len() == 64, "phone key must be 64 bytes");
-        let x: [u8; 32] = bytes[..32].try_into().unwrap();
-        let s: [u8; 32] = bytes[32..].try_into().unwrap();
-        Ok(Self { x: StaticSecret::from(x), sign: SigningKey::from_bytes(&s) })
-    }
     pub fn public(&self) -> PhonePublic {
         PhonePublic {
             x25519: PublicKey::from(&self.x).to_bytes(),
             ed25519: self.sign.verifying_key().to_bytes(),
         }
+    }
+    pub fn into_signer(self) -> PhoneSigner {
+        PhoneSigner(self.sign)
+    }
+}
+
+/// The phone's decision-signing key.
+pub struct PhoneSigner(SigningKey);
+
+impl PhoneSigner {
+    pub fn from_bytes(seed: &[u8; 32]) -> Self {
+        Self(SigningKey::from_bytes(seed))
+    }
+    pub fn to_bytes(&self) -> Zeroizing<[u8; 32]> {
+        Zeroizing::new(self.0.to_bytes())
+    }
+    pub fn public(&self) -> [u8; 32] {
+        self.0.verifying_key().to_bytes()
     }
 }
 
@@ -345,13 +461,6 @@ fn six_digits(personal: &[u8; 16], parts: &[&[u8]]) -> String {
     }
     let n = u64::from_le_bytes(st.finalize().as_bytes()[..8].try_into().unwrap()) % 1_000_000;
     format!("{n:06}")
-}
-
-/// Six-digit code both sides show after pairing, derived from the keys that
-/// were actually pinned. If someone else scanned the pairing code first, the
-/// terminal shows a code the owner's phone does not.
-pub fn paired_code(agent_public: &[u8; 32], phone: &PhonePublic) -> String {
-    six_digits(PAIRED_PERSONAL, &[agent_public, &phone.x25519, &phone.ed25519])
 }
 
 /// Proof of work for `POST /v1/channels`: SHA-256 over the domain, the
@@ -374,95 +483,211 @@ pub fn solve_pow(channel_id: &[u8], bits: u32) -> u64 {
     nonce
 }
 
-/// Sent by the phone to the relay, read by the agent.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct PairResponse {
-    pub phone_x25519: String,
-    pub phone_ed25519: String,
+// Pairing runs in four messages, so that neither side, nor anyone between
+// them, can pick keys after seeing what the comparison code will depend on:
+//
+//   1. phone -> agent  commitment to the phone's keys and nonce
+//   2. agent -> phone  the agent's nonce
+//   3. phone -> agent  the phone's keys and nonce
+//      (both screens show the code; the operator compares them)
+//   4. agent -> phone  the operator's answer
+//
+// Someone in the middle gets one guess at a six-digit code per attempt.
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PairCommit {
+    pub commitment: String,
     pub mac: String,
 }
 
-pub fn make_pair_response(offer: &PairingOffer, phone: &PhoneKeys) -> PairResponse {
-    let public = phone.public();
-    PairResponse {
-        phone_x25519: b64(&public.x25519),
-        phone_ed25519: b64(&public.ed25519),
-        mac: b64(&offer.transcript_mac(&public)),
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PairNonce {
+    pub nonce: String,
+    /// The first day both sides hold keys for.
+    pub epoch: u64,
+    pub mac: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PairReveal {
+    pub phone_x25519: String,
+    pub phone_ed25519: String,
+    pub nonce: String,
+    pub mac: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PairResult {
+    pub accepted: bool,
+    pub mac: String,
+}
+
+/// What pairing produces. Identical on both sides.
+pub struct Paired {
+    /// Six digits both screens show. If they differ, someone is in between.
+    pub code: String,
+    pub agent_public: [u8; 32],
+    pub phone_signing: [u8; 32],
+    pub chain: DayChain,
+    confirm: Zeroizing<[u8; 32]>,
+}
+
+impl Paired {
+    fn derive(
+        offer: &PairingOffer,
+        secret: &StaticSecret,
+        peer: &[u8; 32],
+        phone: &PhonePublic,
+        agent_nonce: &[u8; 32],
+        phone_nonce: &[u8; 32],
+        epoch: u64,
+    ) -> Result<Self> {
+        let shared = secret.diffie_hellman(&PublicKey::from(*peer));
+        ensure!(shared.was_contributory(), "invalid peer key");
+        let mut st = hash32(TRANSCRIPT_PERSONAL);
+        for part in [
+            offer.relay_url.as_bytes(),
+            offer.agent_name.as_bytes(),
+            &offer.channel_id,
+            &offer.agent_public,
+            &phone.x25519,
+            &phone.ed25519,
+            agent_nonce,
+            phone_nonce,
+            &epoch.to_le_bytes(),
+        ] {
+            put(&mut st, part);
+        }
+        let transcript = st.finalize();
+        let mut ikm = Zeroizing::new([0u8; 64]);
+        ikm[..32].copy_from_slice(shared.as_bytes());
+        ikm[32..].copy_from_slice(offer.pair_secret.as_ref());
+        let key = hkdf32(transcript.as_bytes(), ikm.as_ref(), b"zipher-hitl-v2 chain start");
+        Ok(Self {
+            code: six_digits(PAIRED_PERSONAL, &[transcript.as_bytes()]),
+            agent_public: offer.agent_public,
+            phone_signing: phone.ed25519,
+            chain: DayChain { epoch, key },
+            confirm: hkdf32(transcript.as_bytes(), ikm.as_ref(), b"zipher-hitl-v2 confirm"),
+        })
+    }
+
+    /// Agent, step 4: tell the phone what the operator answered.
+    pub fn result(&self, accepted: bool) -> PairResult {
+        PairResult { accepted, mac: b64(result_mac(&self.confirm, accepted).as_ref()) }
+    }
+
+    /// Lets the phone check the answer later without keeping other secrets.
+    pub fn confirm_key(&self) -> &[u8; 32] {
+        &self.confirm
     }
 }
 
-/// Verify the phone's response with the pairing secret and return the keys to pin.
-pub fn verify_pair_response(offer: &PairingOffer, resp: &PairResponse) -> Result<PhonePublic> {
-    let public = PhonePublic {
-        x25519: unb64(&resp.phone_x25519)?,
-        ed25519: unb64(&resp.phone_ed25519)?,
-    };
-    VerifyingKey::from_bytes(&public.ed25519).map_err(|_| anyhow!("invalid phone signing key"))?;
-    let got: [u8; 32] = unb64(&resp.mac)?;
-    let want = offer.transcript_mac(&public);
-    ensure!(bool::from(got.ct_eq(&want)), "pairing response failed verification");
-    Ok(public)
+fn result_mac(confirm: &[u8; 32], accepted: bool) -> Zeroizing<[u8; 32]> {
+    hkdf32(b"zipher-hitl-v2 result", confirm, if accepted { b"accepted" } else { b"refused" })
+}
+
+/// Phone: check the operator's answer. The relay cannot make one up.
+pub fn verify_pair_result(confirm: &[u8; 32], result: &PairResult) -> Result<bool> {
+    let got: [u8; 32] = unb64(&result.mac)?;
+    ensure!(
+        bool::from(got.ct_eq(result_mac(confirm, result.accepted).as_ref())),
+        "pairing message failed verification"
+    );
+    Ok(result.accepted)
+}
+
+/// The phone's side while pairing.
+pub struct PhonePairing {
+    offer: PairingOffer,
+    keys: PhoneKeys,
+    nonce: [u8; 32],
+}
+
+impl PhonePairing {
+    pub fn start(offer: PairingOffer) -> (Self, PairCommit) {
+        let me = Self { offer, keys: PhoneKeys::generate(), nonce: random() };
+        let commitment = me.offer.commitment(&me.keys.public(), &me.nonce);
+        let mac = b64(&me.offer.mac(b"commit", &[&commitment]));
+        (me, PairCommit { commitment: b64(&commitment), mac })
+    }
+
+    /// Step 3, after the agent's nonce arrived. Returns the phone's signing
+    /// key, the shared result and the message to send.
+    pub fn reveal(self, agent: &PairNonce, now: u64) -> Result<(PhoneSigner, Paired, PairReveal)> {
+        let agent_nonce: [u8; 32] = unb64(&agent.nonce)?;
+        self.offer.check_mac(b"nonce", &[&agent_nonce, &agent.epoch.to_le_bytes()], &agent.mac)?;
+        ensure!(
+            epoch_of(now).abs_diff(agent.epoch) <= 1,
+            "The clocks on your phone and computer are more than a day apart. Fix them, then pair again."
+        );
+        let public = self.keys.public();
+        let paired =
+            Paired::derive(&self.offer, &self.keys.x, &self.offer.agent_public, &public, &agent_nonce, &self.nonce, agent.epoch)?;
+        let mac = self.offer.mac(b"reveal", &[&public.x25519, &public.ed25519, &self.nonce]);
+        let reveal = PairReveal {
+            phone_x25519: b64(&public.x25519),
+            phone_ed25519: b64(&public.ed25519),
+            nonce: b64(&self.nonce),
+            mac: b64(&mac),
+        };
+        Ok((self.keys.into_signer(), paired, reveal))
+    }
+}
+
+/// The agent's side while pairing, once a phone has committed to its keys.
+pub struct AgentPairing {
+    commitment: [u8; 32],
+    nonce: [u8; 32],
+    epoch: u64,
+}
+
+impl AgentPairing {
+    /// Step 2. The nonce is chosen only now, after the phone committed.
+    pub fn answer(offer: &PairingOffer, commit: &PairCommit, now: u64) -> Result<(Self, PairNonce)> {
+        let commitment: [u8; 32] = unb64(&commit.commitment)?;
+        offer.check_mac(b"commit", &[&commitment], &commit.mac)?;
+        let me = Self { commitment, nonce: random(), epoch: oldest_open_epoch(now) };
+        let mac = b64(&offer.mac(b"nonce", &[&me.nonce, &me.epoch.to_le_bytes()]));
+        let msg = PairNonce { nonce: b64(&me.nonce), epoch: me.epoch, mac };
+        Ok((me, msg))
+    }
+
+    /// Check that the phone's keys are the ones it committed to.
+    pub fn finish(&self, offer: &PairingOffer, agent: &AgentSecret, reveal: &PairReveal) -> Result<Paired> {
+        let phone = PhonePublic { x25519: unb64(&reveal.phone_x25519)?, ed25519: unb64(&reveal.phone_ed25519)? };
+        let nonce: [u8; 32] = unb64(&reveal.nonce)?;
+        offer.check_mac(b"reveal", &[&phone.x25519, &phone.ed25519, &nonce], &reveal.mac)?;
+        ensure!(
+            bool::from(offer.commitment(&phone, &nonce).ct_eq(&self.commitment)),
+            "the phone changed its keys while pairing"
+        );
+        VerifyingKey::from_bytes(&phone.ed25519).map_err(|_| anyhow!("invalid phone signing key"))?;
+        Paired::derive(offer, &agent.0, &phone.x25519, &phone, &self.nonce, &nonce, self.epoch)
+    }
 }
 
 // ---------------------------------------------------------------------------
 // Encrypted messages
 // ---------------------------------------------------------------------------
 
-#[derive(Clone, Copy)]
-enum Direction {
-    AgentToPhone,
-    PhoneToAgent,
-}
-
-impl Direction {
-    fn info(self) -> &'static [u8] {
-        match self {
-            Self::AgentToPhone => b"zipher-hitl-v1 agent->phone",
-            Self::PhoneToAgent => b"zipher-hitl-v1 phone->agent",
-        }
-    }
-    fn kind(self) -> &'static [u8] {
-        match self {
-            Self::AgentToPhone => b"request",
-            Self::PhoneToAgent => b"decision",
-        }
-    }
-}
-
-fn message_key(
-    secret: &StaticSecret,
-    peer: &[u8; 32],
-    channel_id: &ChannelId,
-    dir: Direction,
-) -> Result<Zeroizing<[u8; 32]>> {
-    let shared = secret.diffie_hellman(&PublicKey::from(*peer));
-    ensure!(shared.was_contributory(), "invalid peer key");
-    Ok(hkdf32(channel_id, shared.as_bytes(), dir.info()))
-}
-
-fn aad(dir: Direction, channel_id: &ChannelId, approval_id: &str) -> Vec<u8> {
-    let mut a = Vec::with_capacity(64);
+fn aad(kind: &str, channel_id: &ChannelId, id: &str) -> Vec<u8> {
+    let mut a = Vec::with_capacity(80);
     a.extend_from_slice(PROTOCOL.as_bytes());
     a.push(0);
-    a.extend_from_slice(dir.kind());
+    a.extend_from_slice(kind.as_bytes());
     a.push(0);
     a.extend_from_slice(channel_id);
-    a.extend_from_slice(approval_id.as_bytes());
+    a.extend_from_slice(id.as_bytes());
     a
 }
 
-/// Every request is padded to at least this many bytes (then to 1 KiB steps),
-/// and every decision to exactly `DECISION_PAD`, so ciphertext length says
-/// nothing about the amount, memo or whether the phone approved.
-pub const REQUEST_PAD_MIN: usize = 2048;
+/// Every message of a kind has one size, so ciphertext length says nothing
+/// about the amount, memo or whether the phone approved.
+pub const REQUEST_PAD: usize = 3072;
 pub const DECISION_PAD: usize = 256;
-
-fn padded(mut body: Vec<u8>, min: usize, step: usize) -> Zeroizing<Vec<u8>> {
-    let target = if body.len() <= min { min } else { body.len().div_ceil(step) * step };
-    // JSON ignores trailing whitespace, so the receiver parses it unchanged.
-    body.resize(target, b' ');
-    Zeroizing::new(body)
-}
+pub const WAKE_PAD: usize = 512;
+pub const UNPAIR_PAD: usize = 64;
 
 /// An opaque message as stored by the relay.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -471,34 +696,58 @@ pub struct Sealed {
     pub ciphertext: String,
 }
 
-fn seal(key: &[u8; 32], aad: &[u8], plaintext: &[u8]) -> Sealed {
+fn seal<T: Serialize>(key: &[u8; 32], aad: &[u8], message: &T, size: usize) -> Result<Sealed> {
+    let mut body = Zeroizing::new(Vec::with_capacity(size));
+    serde_json::to_writer(&mut *body, message)?;
+    ensure!(body.len() <= size, "message too large");
+    // JSON ignores trailing whitespace, so the receiver parses it unchanged.
+    body.resize(size, b' ');
     let nonce: [u8; 24] = random();
     let ct = XChaCha20Poly1305::new(key.into())
-        .encrypt(XNonce::from_slice(&nonce), Payload { msg: plaintext, aad })
-        .expect("encryption of bounded plaintext cannot fail");
-    Sealed { nonce: b64(&nonce), ciphertext: b64(&ct) }
+        .encrypt(XNonce::from_slice(&nonce), Payload { msg: &body, aad })
+        .map_err(|_| anyhow!("encryption failed"))?;
+    Ok(Sealed { nonce: b64(&nonce), ciphertext: b64(&ct) })
 }
 
-fn open(key: &[u8; 32], aad: &[u8], sealed: &Sealed) -> Result<Zeroizing<Vec<u8>>> {
+fn open<T: serde::de::DeserializeOwned>(key: &[u8; 32], aad: &[u8], sealed: &Sealed) -> Result<T> {
     let nonce: [u8; 24] = unb64(&sealed.nonce)?;
     let ct = B64.decode(sealed.ciphertext.as_bytes()).map_err(|_| anyhow!("invalid base64"))?;
-    XChaCha20Poly1305::new(key.into())
+    let body = XChaCha20Poly1305::new(key.into())
         .decrypt(XNonce::from_slice(&nonce), Payload { msg: &ct, aad })
         .map(Zeroizing::new)
-        .map_err(|_| anyhow!("message failed authentication"))
+        .map_err(|_| anyhow!("message failed authentication"))?;
+    Ok(serde_json::from_slice(&body)?)
 }
 
 /// Characters that could make text on the approval screen say something other
-/// than what it contains: controls, bidirectional overrides, invisible
-/// joiners and separators.
+/// than what it contains: controls, bidirectional overrides, and characters
+/// that show as nothing.
 pub fn misleading_char(c: char) -> bool {
     c.is_control()
         || matches!(c,
-            '\u{061C}' | '\u{200B}'..='\u{200F}' | '\u{2028}'..='\u{202E}'
-            | '\u{2060}'..='\u{2069}' | '\u{FEFF}' | '\u{FFF9}'..='\u{FFFB}')
+            '\u{00AD}' | '\u{034F}' | '\u{061C}' | '\u{115F}' | '\u{1160}'
+            | '\u{17B4}' | '\u{17B5}' | '\u{180B}'..='\u{180F}'
+            | '\u{200B}'..='\u{200F}' | '\u{2028}'..='\u{202E}'
+            | '\u{2060}'..='\u{206F}' | '\u{2800}' | '\u{3164}' | '\u{FEFF}' | '\u{FFA0}'
+            | '\u{FFF0}'..='\u{FFFB}' | '\u{E0000}'..='\u{E0FFF}')
 }
 
-/// The send the agent wants approved. Every field is shown on the phone.
+/// Whether paying this address shows the amount and recipient to everyone:
+/// transparent (`t…`) and TEX (`tex…`) addresses.
+pub fn is_public_address(address: &str) -> bool {
+    address.starts_with('t')
+}
+
+/// What a shop's invoice says it is for. The wallet read it from the payment
+/// service itself, but the shop wrote the text.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Purchase {
+    pub invoice_id: String,
+    pub shop: Option<String>,
+    pub item: Option<String>,
+}
+
+/// The send the agent wants approved. Every field is signed.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ApprovalRequest {
     pub approval_id: String,
@@ -509,6 +758,8 @@ pub struct ApprovalRequest {
     pub memo: Option<String>,
     pub context_id: Option<String>,
     pub tool: String,
+    #[serde(default)]
+    pub purchase: Option<Purchase>,
     pub created_at: u64,
     pub expires_at: u64,
 }
@@ -544,6 +795,12 @@ impl ApprovalRequest {
                 && self.tool.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'),
             "invalid tool name"
         );
+        if let Some(p) = &self.purchase {
+            ensure!(!p.invoice_id.is_empty(), "invalid purchase");
+            for (text, max) in [(Some(&p.invoice_id), MAX_INVOICE_LEN), (p.shop.as_ref(), MAX_SHOP_LEN), (p.item.as_ref(), MAX_ITEM_LEN)] {
+                ensure!(text.is_none_or(|t| t.len() <= max && !t.chars().any(misleading_char)), "invalid purchase");
+            }
+        }
         ensure!(
             self.expires_at > self.created_at && self.expires_at - self.created_at <= MAX_REQUEST_TTL_SECS,
             "invalid expiry"
@@ -553,25 +810,7 @@ impl ApprovalRequest {
 
     /// Hash both sides compute independently and the phone signs.
     pub fn proposal_hash(&self) -> [u8; 32] {
-        fn put(st: &mut blake2b_simd::State, bytes: &[u8]) {
-            st.update(&(bytes.len() as u32).to_le_bytes());
-            st.update(bytes);
-        }
-        fn put_opt(st: &mut blake2b_simd::State, v: &Option<String>) {
-            match v {
-                None => {
-                    st.update(&[0]);
-                }
-                Some(s) => {
-                    st.update(&[1]);
-                    put(st, s.as_bytes());
-                }
-            }
-        }
-        let mut st = blake2b_simd::Params::new()
-            .hash_length(32)
-            .personal(PROPOSAL_PERSONAL)
-            .to_state();
+        let mut st = hash32(PROPOSAL_PERSONAL);
         put(&mut st, self.approval_id.as_bytes());
         put(&mut st, self.network.as_bytes());
         put(&mut st, self.address.as_bytes());
@@ -580,6 +819,17 @@ impl ApprovalRequest {
         put_opt(&mut st, &self.memo);
         put_opt(&mut st, &self.context_id);
         put(&mut st, self.tool.as_bytes());
+        match &self.purchase {
+            None => {
+                st.update(&[0]);
+            }
+            Some(p) => {
+                st.update(&[1]);
+                put(&mut st, p.invoice_id.as_bytes());
+                put_opt(&mut st, &p.shop);
+                put_opt(&mut st, &p.item);
+            }
+        }
         st.update(&self.created_at.to_le_bytes());
         st.update(&self.expires_at.to_le_bytes());
         st.finalize().as_bytes().try_into().unwrap()
@@ -587,29 +837,14 @@ impl ApprovalRequest {
 }
 
 /// Agent side: encrypt a request for the paired phone.
-pub fn seal_request(
-    agent: &AgentSecret,
-    phone: &PhonePublic,
-    channel_id: &ChannelId,
-    req: &ApprovalRequest,
-) -> Result<Sealed> {
+pub fn seal_request(day: &DayKeys, req: &ApprovalRequest) -> Result<Sealed> {
     req.validate()?;
-    let key = message_key(&agent.0, &phone.x25519, channel_id, Direction::AgentToPhone)?;
-    let body = padded(serde_json::to_vec(req)?, REQUEST_PAD_MIN, 1024);
-    Ok(seal(&key, &aad(Direction::AgentToPhone, channel_id, &req.approval_id), &body))
+    seal(&day.to_phone, &aad("request", &day.channel_id, &req.approval_id), req, REQUEST_PAD)
 }
 
 /// Phone side: decrypt and validate a request from the paired agent.
-pub fn open_request(
-    phone: &PhoneKeys,
-    agent_public: &[u8; 32],
-    channel_id: &ChannelId,
-    approval_id: &str,
-    sealed: &Sealed,
-) -> Result<ApprovalRequest> {
-    let key = message_key(&phone.x, agent_public, channel_id, Direction::AgentToPhone)?;
-    let body = open(&key, &aad(Direction::AgentToPhone, channel_id, approval_id), sealed)?;
-    let req: ApprovalRequest = serde_json::from_slice(&body)?;
+pub fn open_request(day: &DayKeys, approval_id: &str, sealed: &Sealed) -> Result<ApprovalRequest> {
+    let req: ApprovalRequest = open(&day.to_phone, &aad("request", &day.channel_id, approval_id), sealed)?;
     ensure!(req.approval_id == approval_id, "approval id mismatch");
     req.validate()?;
     Ok(req)
@@ -637,13 +872,13 @@ fn decision_message(agent_public: &[u8; 32], proposal_hash: &[u8; 32], approved:
 }
 
 pub fn sign_decision(
-    phone: &PhoneKeys,
+    phone: &PhoneSigner,
     agent_public: &[u8; 32],
     req: &ApprovalRequest,
     approved: bool,
     decided_at: u64,
 ) -> Decision {
-    let sig = phone.sign.sign(&decision_message(agent_public, &req.proposal_hash(), approved, decided_at));
+    let sig = phone.0.sign(&decision_message(agent_public, &req.proposal_hash(), approved, decided_at));
     Decision {
         approval_id: req.approval_id.clone(),
         approved,
@@ -652,37 +887,22 @@ pub fn sign_decision(
     }
 }
 
-pub fn seal_decision(
-    phone: &PhoneKeys,
-    agent_public: &[u8; 32],
-    channel_id: &ChannelId,
-    decision: &Decision,
-) -> Result<Sealed> {
-    let key = message_key(&phone.x, agent_public, channel_id, Direction::PhoneToAgent)?;
-    let body = padded(serde_json::to_vec(decision)?, DECISION_PAD, DECISION_PAD);
-    ensure!(body.len() == DECISION_PAD, "decision too large");
-    Ok(seal(&key, &aad(Direction::PhoneToAgent, channel_id, &decision.approval_id), &body))
+pub fn seal_decision(day: &DayKeys, decision: &Decision) -> Result<Sealed> {
+    seal(&day.to_agent, &aad("decision", &day.channel_id, &decision.approval_id), decision, DECISION_PAD)
 }
 
-pub fn open_decision(
-    agent: &AgentSecret,
-    phone: &PhonePublic,
-    channel_id: &ChannelId,
-    approval_id: &str,
-    sealed: &Sealed,
-) -> Result<Decision> {
-    let key = message_key(&agent.0, &phone.x25519, channel_id, Direction::PhoneToAgent)?;
-    let body = open(&key, &aad(Direction::PhoneToAgent, channel_id, approval_id), sealed)?;
-    let d: Decision = serde_json::from_slice(&body)?;
+pub fn open_decision(day: &DayKeys, approval_id: &str, sealed: &Sealed) -> Result<Decision> {
+    let d: Decision = open(&day.to_agent, &aad("decision", &day.channel_id, approval_id), sealed)?;
     ensure!(d.approval_id == approval_id, "approval id mismatch");
     Ok(d)
 }
 
-/// Agent side: accept a decision only if the pinned phone key signed the
-/// agent's own request before it expired. Returns whether it was approved.
+/// Signer side: accept a decision only if the pinned phone key signed this
+/// exact request and the signer's own clock says it has not expired. Returns
+/// whether it was approved. Use an approval once.
 pub fn verify_decision(
-    agent: &AgentSecret,
-    phone: &PhonePublic,
+    agent_public: &[u8; 32],
+    phone_signing: &[u8; 32],
     own_request: &ApprovalRequest,
     d: &Decision,
     now: u64,
@@ -690,15 +910,57 @@ pub fn verify_decision(
     ensure!(d.approval_id == own_request.approval_id, "approval id mismatch");
     ensure!(now <= own_request.expires_at, "approval expired");
     ensure!(
-        d.decided_at >= own_request.created_at && d.decided_at <= own_request.expires_at,
-        "decision outside the request window"
+        d.decided_at.saturating_add(CLOCK_SLACK_SECS) >= own_request.created_at
+            && d.decided_at <= own_request.expires_at.saturating_add(CLOCK_SLACK_SECS),
+        "the phone's clock is wrong"
     );
-    let key = VerifyingKey::from_bytes(&phone.ed25519).map_err(|_| anyhow!("invalid pinned key"))?;
+    let key = VerifyingKey::from_bytes(phone_signing).map_err(|_| anyhow!("invalid pinned key"))?;
     let sig = Signature::from_bytes(&unb64::<64>(&d.signature)?);
-    let msg = decision_message(&agent.public(), &own_request.proposal_hash(), d.approved, d.decided_at);
+    let msg = decision_message(agent_public, &own_request.proposal_hash(), d.approved, d.decided_at);
     key.verify_strict(&msg, &sig)
         .map_err(|_| anyhow!("decision signature is invalid"))?;
     Ok(d.approved)
+}
+
+/// Which side a message comes from.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Side {
+    Agent,
+    Phone,
+}
+
+fn side_key(day: &DayKeys, from: Side) -> &[u8; 32] {
+    match from {
+        Side::Agent => &day.to_phone,
+        Side::Phone => &day.to_agent,
+    }
+}
+
+/// Left in a revoked mailbox, so the other side knows its peer unpaired and
+/// not merely that the relay says so.
+pub fn seal_unpair(day: &DayKeys, from: Side) -> Result<Sealed> {
+    seal(side_key(day, from), &aad("unpair", &day.channel_id, ""), &true, UNPAIR_PAD)
+}
+
+pub fn verify_unpair(day: &DayKeys, from: Side, sealed: &Sealed) -> bool {
+    open::<bool>(side_key(day, from), &aad("unpair", &day.channel_id, ""), sealed).unwrap_or(false)
+}
+
+/// Phone to agent: where to send the wake-up alert, or `None` to stop. Only
+/// the agent can read it; the relay sees the target when a request is posted.
+pub fn seal_wake(day: &DayKeys, target: &Option<wire::WakeTarget>) -> Result<Sealed> {
+    if let Some(t) = target {
+        t.validate()?;
+    }
+    seal(&day.to_agent, &aad("wake", &day.channel_id, ""), target, WAKE_PAD)
+}
+
+pub fn open_wake(day: &DayKeys, sealed: &Sealed) -> Result<Option<wire::WakeTarget>> {
+    let target: Option<wire::WakeTarget> = open(&day.to_agent, &aad("wake", &day.channel_id, ""), sealed)?;
+    if let Some(t) = &target {
+        t.validate()?;
+    }
+    Ok(target)
 }
 
 // ---------------------------------------------------------------------------
@@ -706,10 +968,13 @@ pub fn verify_decision(
 // ---------------------------------------------------------------------------
 
 pub mod wire {
+    use anyhow::{ensure, Result};
     use serde::{Deserialize, Serialize};
 
     /// Largest opaque field the relay accepts, in base64 characters.
     pub const MAX_BLOB_CHARS: usize = 8192;
+    /// Largest pairing message the relay accepts, in characters.
+    pub const MAX_PAIR_CHARS: usize = 1024;
 
     #[derive(Debug, Clone, Serialize, Deserialize)]
     pub struct RegisterChannel {
@@ -724,239 +989,69 @@ pub mod wire {
         pub pow: u64,
     }
 
+    /// Sent with 403 when a registration needs more work.
+    #[derive(Debug, Clone, Serialize, Deserialize)]
+    pub struct WorkNeeded {
+        pub error: String,
+        pub pow_bits: u32,
+    }
+
+    /// One pairing step, opaque to the relay.
+    #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+    pub struct PairStep {
+        pub body: String,
+    }
+
+    /// Where a phone wants its wake-up alert sent.
+    #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+    pub struct WakeTarget {
+        pub platform: String,
+        pub token: String,
+        #[serde(default)]
+        pub sandbox: bool,
+    }
+
+    impl WakeTarget {
+        pub fn validate(&self) -> Result<()> {
+            ensure!(self.platform == "apns", "unsupported push platform");
+            ensure!(
+                (32..=200).contains(&self.token.len()) && self.token.bytes().all(|b| b.is_ascii_hexdigit()),
+                "invalid device token"
+            );
+            Ok(())
+        }
+    }
+
     #[derive(Debug, Clone, Serialize, Deserialize)]
     pub struct PostRequest {
         pub approval_id: String,
         pub expires_at: u64,
         pub sealed: super::Sealed,
+        /// Used once for the alert and not stored.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub wake: Option<WakeTarget>,
     }
 
     #[derive(Debug, Clone, Serialize, Deserialize)]
     pub struct PendingRequests {
         pub requests: Vec<PostRequest>,
     }
+
+    /// Optional body of a revoke, and the body of the 410 it causes.
+    #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+    pub struct Revoked {
+        #[serde(default)]
+        pub proof: Option<super::Sealed>,
+    }
+
+    /// The single pairing message of protocol v1 (CLI 0.4.x and earlier).
+    #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+    pub struct PairResponseV1 {
+        pub phone_x25519: String,
+        pub phone_ed25519: String,
+        pub mac: String,
+    }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn request(now: u64) -> ApprovalRequest {
-        ApprovalRequest {
-            approval_id: new_approval_id(),
-            network: "main".into(),
-            address: "u1testaddress".into(),
-            amount: 150_000_000,
-            fee: 10_000,
-            memo: Some("Paiement facture n°42 — merci".into()),
-            context_id: Some("ctx-7".into()),
-            tool: "propose_send".into(),
-            created_at: now,
-            expires_at: now + 300,
-        }
-    }
-
-    fn paired() -> (AgentSecret, PairingOffer, PhoneKeys, PhonePublic) {
-        let agent = AgentSecret::generate();
-        let offer = PairingOffer::new("https://relay.example", "laptop agent", &agent).unwrap();
-        let phone = PhoneKeys::generate();
-        let resp = make_pair_response(&PairingOffer::from_uri(&offer.to_uri()).unwrap(), &phone);
-        let pinned = verify_pair_response(&offer, &resp).unwrap();
-        (agent, offer, phone, pinned)
-    }
-
-    #[test]
-    fn pairing_uri_round_trips_and_codes_match() {
-        let agent = AgentSecret::generate();
-        let offer = PairingOffer::new("https://relay.example/", "Mon agent ✓", &agent).unwrap();
-        let parsed = PairingOffer::from_uri(&offer.to_uri()).unwrap();
-        assert_eq!(parsed.relay_url, "https://relay.example");
-        assert_eq!(parsed.agent_name, "Mon agent ✓");
-        assert_eq!(parsed.channel_id, offer.channel_id);
-        assert_eq!(parsed.check_code(), offer.check_code());
-        assert_eq!(offer.check_code().len(), 6);
-        assert_eq!(*parsed.tokens().agent, *offer.tokens().agent);
-        assert_ne!(*offer.tokens().agent, *offer.tokens().phone);
-    }
-
-    #[test]
-    fn pairing_rejects_bad_links_and_relays() {
-        assert!(PairingOffer::from_uri("zipher://pair?v=2&r=x").is_err());
-        assert!(validate_relay_url("http://relay.example").is_err());
-        assert!(validate_relay_url("https://user@relay.example").is_err());
-        assert!(validate_relay_url("http://127.0.0.1:8080").is_ok());
-        let agent = AgentSecret::generate();
-        let offer = PairingOffer::new("https://relay.example", "a", &agent).unwrap();
-        let dup = format!("{}&c={}", offer.to_uri(), b64(&[0u8; 16]));
-        assert!(PairingOffer::from_uri(&dup).is_err());
-    }
-
-    #[test]
-    fn relay_cannot_substitute_phone_keys() {
-        let agent = AgentSecret::generate();
-        let offer = PairingOffer::new("https://relay.example", "a", &agent).unwrap();
-        let mut resp = make_pair_response(&offer, &PhoneKeys::generate());
-        resp.phone_x25519 = b64(&PhoneKeys::generate().public().x25519);
-        assert!(verify_pair_response(&offer, &resp).is_err());
-    }
-
-    #[test]
-    fn approval_round_trip_and_signature_binding() {
-        let (agent, offer, phone, pinned) = paired();
-        let now = 1_800_000_000;
-        let req = request(now);
-        let sealed = seal_request(&agent, &pinned, &offer.channel_id, &req).unwrap();
-        let opened = open_request(&phone, &offer.agent_public, &offer.channel_id, &req.approval_id, &sealed).unwrap();
-        assert_eq!(opened, req);
-
-        let d = sign_decision(&phone, &offer.agent_public, &opened, true, now + 20);
-        let sealed_d = seal_decision(&phone, &offer.agent_public, &offer.channel_id, &d).unwrap();
-        let got = open_decision(&agent, &pinned, &offer.channel_id, &req.approval_id, &sealed_d).unwrap();
-        assert!(verify_decision(&agent, &pinned, &req, &got, now + 30).unwrap());
-
-        // A signature is only valid for the exact proposal the agent holds.
-        let mut other = req.clone();
-        other.amount += 1;
-        assert!(verify_decision(&agent, &pinned, &other, &got, now + 30).is_err());
-        let mut other = req.clone();
-        other.address = "u1attacker".into();
-        assert!(verify_decision(&agent, &pinned, &other, &got, now + 30).is_err());
-
-        // Flipping the approved flag breaks the signature.
-        let mut flipped = got.clone();
-        flipped.approved = !flipped.approved;
-        assert!(verify_decision(&agent, &pinned, &req, &flipped, now + 30).is_err());
-
-        // Too late, or signed by another phone.
-        assert!(verify_decision(&agent, &pinned, &req, &got, now + 301).is_err());
-        let stranger = sign_decision(&PhoneKeys::generate(), &offer.agent_public, &req, true, now + 20);
-        assert!(verify_decision(&agent, &pinned, &req, &stranger, now + 30).is_err());
-
-        // A decision made for another agent does not verify here.
-        let elsewhere = sign_decision(&phone, &AgentSecret::generate().public(), &req, true, now + 20);
-        assert!(verify_decision(&agent, &pinned, &req, &elsewhere, now + 30).is_err());
-    }
-
-    #[test]
-    fn paired_code_tracks_the_pinned_phone() {
-        let (_, offer, phone, pinned) = paired();
-        let mine = paired_code(&offer.agent_public, &pinned);
-        assert_eq!(mine, paired_code(&offer.agent_public, &phone.public()));
-        assert_ne!(mine, paired_code(&offer.agent_public, &PhoneKeys::generate().public()));
-    }
-
-    #[test]
-    fn registration_needs_work() {
-        let c = [7u8; 16];
-        let n = solve_pow(&c, 12);
-        assert!(pow_ok(&c, n, 12));
-        assert!(!pow_ok(&[8u8; 16], n, 12) || !pow_ok(&[9u8; 16], n, 12));
-    }
-
-    #[test]
-    fn ciphertexts_are_bound_to_direction_channel_and_id() {
-        let (agent, offer, phone, pinned) = paired();
-        let req = request(1_800_000_000);
-        let sealed = seal_request(&agent, &pinned, &offer.channel_id, &req).unwrap();
-        assert!(open_request(&phone, &offer.agent_public, &[9u8; 16], &req.approval_id, &sealed).is_err());
-        assert!(open_request(&phone, &offer.agent_public, &offer.channel_id, &new_approval_id(), &sealed).is_err());
-        // A request cannot be reflected back to the agent as a decision.
-        assert!(open_decision(&agent, &pinned, &offer.channel_id, &req.approval_id, &sealed).is_err());
-        let mut tampered = sealed.clone();
-        let mut ct = B64.decode(tampered.ciphertext.as_bytes()).unwrap();
-        ct[0] ^= 1;
-        tampered.ciphertext = b64(&ct);
-        assert!(open_request(&phone, &offer.agent_public, &offer.channel_id, &req.approval_id, &tampered).is_err());
-        // The relay sees no plaintext fields.
-        let wire = serde_json::to_string(&sealed).unwrap();
-        assert!(!wire.contains("u1testaddress") && !wire.contains("150000000"));
-    }
-
-    #[test]
-    fn ciphertext_length_reveals_nothing() {
-        let (agent, offer, phone, pinned) = paired();
-        let now = 1_800_000_000;
-        let ct_len = |s: &Sealed| B64.decode(s.ciphertext.as_bytes()).unwrap().len();
-
-        let mut small = request(now);
-        small.memo = None;
-        small.context_id = None;
-        small.amount = 1;
-        let mut big = request(now);
-        big.memo = Some("m".repeat(MAX_MEMO_BYTES));
-        big.amount = u64::MAX / 2;
-        let a = seal_request(&agent, &pinned, &offer.channel_id, &small).unwrap();
-        let b = seal_request(&agent, &pinned, &offer.channel_id, &big).unwrap();
-        assert_eq!(ct_len(&a), ct_len(&b));
-        // Padding is invisible to the receiver.
-        assert_eq!(open_request(&phone, &offer.agent_public, &offer.channel_id, &big.approval_id, &b).unwrap(), big);
-
-        let yes = sign_decision(&phone, &offer.agent_public, &small, true, now + 1);
-        let no = sign_decision(&phone, &offer.agent_public, &small, false, now + 1);
-        let y = seal_decision(&phone, &offer.agent_public, &offer.channel_id, &yes).unwrap();
-        let n = seal_decision(&phone, &offer.agent_public, &offer.channel_id, &no).unwrap();
-        assert_eq!(ct_len(&y), ct_len(&n));
-        assert!(!open_decision(&agent, &pinned, &offer.channel_id, &small.approval_id, &n).unwrap().approved);
-    }
-
-    #[test]
-    fn requests_are_validated() {
-        let now = 1_800_000_000;
-        let mut r = request(now);
-        r.expires_at = now + MAX_REQUEST_TTL_SECS + 1;
-        assert!(r.validate().is_err());
-        let mut r = request(now);
-        r.memo = Some("x".repeat(MAX_MEMO_BYTES + 1));
-        assert!(r.validate().is_err());
-        let mut r = request(now);
-        r.address = "u1 evil".into();
-        assert!(r.validate().is_err());
-        // Text that could fake lines on the approval screen is refused.
-        for bad in ["pay\u{202E}321", "a\u{200B}b", "x\ry", "tab\there"] {
-            let mut r = request(now);
-            r.memo = Some(bad.into());
-            assert!(r.validate().is_err(), "{bad:?}");
-        }
-        let mut r = request(now);
-        r.memo = Some("Invoice 42\nThanks — café".into());
-        assert!(r.validate().is_ok());
-        assert!(request(now).validate().is_ok());
-    }
-
-    #[test]
-    fn keys_round_trip_and_low_order_points_are_rejected() {
-        let phone = PhoneKeys::generate();
-        let restored = PhoneKeys::from_bytes(phone.to_bytes().as_ref()).unwrap();
-        assert_eq!(restored.public(), phone.public());
-        let agent = AgentSecret::generate();
-        assert_eq!(AgentSecret::from_bytes(*agent.to_bytes()).public(), agent.public());
-        let zero = PhonePublic { x25519: [0u8; 32], ed25519: phone.public().ed25519 };
-        assert!(seal_request(&agent, &zero, &[1u8; 16], &request(1_800_000_000)).is_err());
-    }
-
-    #[test]
-    fn rotation_is_shared_and_unlinkable() {
-        let agent = AgentSecret::generate();
-        let offer = PairingOffer::new("https://relay.example", "a", &agent).unwrap();
-        let phone_view = PairingOffer::from_uri(&offer.to_uri()).unwrap();
-        let root = offer.rotation_root();
-        assert_eq!(*root, *phone_view.rotation_root());
-        let d1 = epoch_channel(&root, 20_000);
-        let d2 = epoch_channel(&root, 20_001);
-        assert_eq!(d1.channel_id, epoch_channel(&phone_view.rotation_root(), 20_000).channel_id);
-        assert_ne!(d1.channel_id, d2.channel_id);
-        assert_ne!(*d1.agent_token, *d2.agent_token);
-        assert_ne!(*d1.agent_token, *d1.phone_token);
-        assert_ne!(d1.channel_id, offer.channel_id);
-        assert_eq!(epoch_of(EPOCH_SECS * 3 + 5), 3);
-    }
-
-    #[test]
-    fn token_hash_comparison() {
-        let t = [7u8; 32];
-        let h = token_hash(&t);
-        assert!(token_matches(&t, &h));
-        assert!(!token_matches(&[8u8; 32], &h));
-        assert!(!token_matches(b"short", &h));
-    }
-}
+mod tests;

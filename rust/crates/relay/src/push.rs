@@ -1,44 +1,23 @@
 //! Content-free Apple push for approval requests.
 //!
-//! The relay cannot read requests, and the push it sends says only that an
-//! agent is waiting. Tapping it opens Zipher, which fetches and decrypts the
+//! The relay cannot read requests, and the push it sends is the same for all
+//! of them. Tapping it opens Zipher, which fetches and decrypts the
 //! request itself. Device tokens are never logged.
 
 use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{anyhow, Context, Result};
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use base64::Engine as _;
 use ring::rand::SystemRandom;
 use ring::signature::{EcdsaKeyPair, ECDSA_P256_SHA256_FIXED_SIGNING};
-use serde::{Deserialize, Serialize};
+use zipher_hitl_protocol::wire::WakeTarget;
 
 const PRODUCTION: &str = "https://api.push.apple.com";
 const SANDBOX: &str = "https://api.sandbox.push.apple.com";
 /// Apple accepts provider tokens for an hour; refresh well before that.
 const JWT_LIFETIME: Duration = Duration::from_secs(50 * 60);
-
-/// Where a phone wants its wake-up pushes sent.
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-pub struct PushTarget {
-    pub platform: String,
-    pub token: String,
-    #[serde(default)]
-    pub sandbox: bool,
-}
-
-impl PushTarget {
-    pub fn validate(&self) -> Result<()> {
-        if self.platform != "apns" {
-            bail!("unsupported push platform");
-        }
-        if !(32..=200).contains(&self.token.len()) || !self.token.bytes().all(|b| b.is_ascii_hexdigit()) {
-            bail!("invalid device token");
-        }
-        Ok(())
-    }
-}
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum PushOutcome {
@@ -109,14 +88,14 @@ impl Apns {
     }
 
     /// Wake the phone. The payload is the same for every request.
-    pub async fn wake(&self, target: &PushTarget, expires_at: u64) -> PushOutcome {
+    pub async fn wake(&self, target: &WakeTarget, expires_at: u64) -> PushOutcome {
         match self.try_wake(target, expires_at).await {
             Ok(o) => o,
             Err(_) => PushOutcome::Failed,
         }
     }
 
-    async fn try_wake(&self, target: &PushTarget, expires_at: u64) -> Result<PushOutcome> {
+    async fn try_wake(&self, target: &WakeTarget, expires_at: u64) -> Result<PushOutcome> {
         let first = self.wake_at(target, expires_at, target.sandbox).await?;
         // Debug and release builds get tokens for different APNs environments;
         // if Apple rejects the token in one, try the other once.
@@ -126,7 +105,7 @@ impl Apns {
         Ok(first)
     }
 
-    async fn wake_at(&self, target: &PushTarget, expires_at: u64, sandbox: bool) -> Result<PushOutcome> {
+    async fn wake_at(&self, target: &WakeTarget, expires_at: u64, sandbox: bool) -> Result<PushOutcome> {
         let base = self
             .base_override
             .as_deref()
@@ -134,8 +113,8 @@ impl Apns {
         let body = serde_json::json!({
             "aps": {
                 "alert": {
-                    "title": "Approval needed",
-                    "body": "Your agent is asking you to approve a payment."
+                    "title": "Zipher",
+                    "body": "Open Zipher to review a request."
                 },
                 "sound": "default"
             }
