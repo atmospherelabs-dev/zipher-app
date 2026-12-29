@@ -10,6 +10,8 @@ Update if you use 0.3.x or older: those versions predate the NU8 network upgrade
 - **Paying twice:** an invoice is paid at most once. After an unclear broadcast, the error names the transaction so you can check it first.
 - **Phone approval:** a payment approved on the phone now goes through.
 - **Oversized payments:** a payment with too many small notes is refused before signing, instead of locking the notes.
+- **`sync start`:** it now exits when the wallet is up to date. Before, it kept running until Ctrl+C. If sync gives up, it returns an error instead of success.
+- **`balance --human`:** the total includes the Ironwood pool, which it left out before. The JSON output was already correct.
 
 ## New
 
