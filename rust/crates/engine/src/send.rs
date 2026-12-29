@@ -717,9 +717,12 @@ pub async fn confirm_send(seed_phrase: &SecretString) -> Result<String> {
     let outcome = build_and_broadcast(seed_phrase, false).await?;
     match outcome.status {
         BroadcastStatus::Accepted => Ok(outcome.txid),
-        _ => Err(anyhow::anyhow!(outcome
-            .detail
-            .unwrap_or_else(|| "Broadcast failed".to_string()))),
+        // The network may have it all the same: name it, so that it can be looked up.
+        _ => Err(anyhow::anyhow!(
+            "{} (transaction {}: check it before paying again)",
+            outcome.detail.as_deref().unwrap_or("Broadcast failed"),
+            outcome.txid
+        )),
     }
 }
 

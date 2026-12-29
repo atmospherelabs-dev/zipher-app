@@ -186,7 +186,7 @@ pub async fn cmd_wallet_init(cfg: &Config) -> Result<()> {
     Ok(())
 }
 
-fn checked_wallet_policy(data_dir: &str) -> Result<zipher_engine::policy::SpendingPolicy> {
+pub fn checked_wallet_policy(data_dir: &str) -> Result<zipher_engine::policy::SpendingPolicy> {
     let path = std::path::Path::new(data_dir).join("policy.toml");
     match std::fs::symlink_metadata(&path) {
         Ok(metadata) => {
@@ -194,7 +194,7 @@ fn checked_wallet_policy(data_dir: &str) -> Result<zipher_engine::policy::Spendi
                 anyhow::bail!("policy.toml must be a regular file. Existing policy and recovery material are unchanged.");
             }
             zipher_engine::policy::load_policy_checked(data_dir)
-                .map_err(|_| anyhow::anyhow!("Cannot read or parse policy.toml. Fix the existing policy before initializing or restoring; it was not overwritten."))
+                .map_err(|_| anyhow::anyhow!("Cannot read or parse policy.toml. Fix the existing file first; it was not overwritten."))
         }
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
             Ok(zipher_engine::policy::SpendingPolicy {
@@ -562,7 +562,7 @@ pub async fn cmd_transactions(cfg: &Config, limit: usize) -> Result<()> {
     Ok(())
 }
 
-fn checked_send_policy(
+pub fn checked_send_policy(
     data_dir: &str,
     address: &str,
     amount: u64,
@@ -576,8 +576,7 @@ fn checked_send_policy(
     let spent = zipher_engine::audit::daily_spent(data_dir)?;
     zipher_engine::policy::check_proposal(&policy, address, total, context_id, spent)
         .map_err(|violation| anyhow::anyhow!("{violation}"))?;
-    zipher_engine::policy::check_rate_limit(&policy)
-        .map_err(|violation| anyhow::anyhow!("{violation}"))?;
+    zipher_engine::audit::check_spend_interval(data_dir, &policy)?;
     Ok(policy)
 }
 

@@ -14,6 +14,7 @@ mod payment;
 mod policy;
 mod serve;
 mod session;
+mod spend;
 mod swap;
 mod wallet;
 

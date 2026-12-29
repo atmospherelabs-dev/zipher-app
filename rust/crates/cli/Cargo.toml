@@ -31,3 +31,6 @@ hex = "0.4.3"
 axum = "0.8"
 tower-http = { version = "0.6", features = ["cors"] }
 base64 = "0.22"
+
+[dev-dependencies]
+zcash_address = { workspace = true }

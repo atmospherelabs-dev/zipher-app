@@ -142,26 +142,57 @@ pub fn daily_spent(data_dir: &str) -> Result<u64> {
     spent_on(&conn)
 }
 
+/// Actions whose successful rows are payments in ZEC. Every row counts toward the daily
+/// limit unless a reservation with the same txid already does.
+///
+/// `pay_cross_chain` is left out on purpose: it records the EVM leg, whose ZEC value is
+/// held by a reservation.
+const SPEND_ACTIONS: &str = "'confirm_send','approve_send','pay_url','pay_x402','x402_pay',\
+    'pay','pay_cross_chain_swap','swap_execute','session_open'";
+
 fn spent_on(conn: &Connection) -> Result<u64> {
+    let counted = format!(
+        "action IN ({SPEND_ACTIONS}) AND error IS NULL
+         AND timestamp >= strftime('%Y-%m-%dT%H:%M:%fZ','now','-1 day')
+         AND NOT EXISTS(SELECT 1 FROM spend_reservations r WHERE r.txid = a.txid)");
     let unknown: bool = conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM audit_log WHERE
-          action IN ('confirm_send','approve_send','pay_url','pay_x402','x402_pay','swap_execute','session_open')
-          AND error IS NULL AND amount IS NULL AND txid IS NOT NULL
-          AND timestamp >= strftime('%Y-%m-%dT%H:%M:%fZ','now','-1 day'))",
+        &format!("SELECT EXISTS(SELECT 1 FROM audit_log a
+          WHERE {counted} AND amount IS NULL AND txid IS NOT NULL)"),
         [], |r| r.get(0))?;
     anyhow::ensure!(!unknown, "POLICY_EXCEEDED: historical spend amount is unknown; reconcile the audit log before spending");
     let total: i64 = conn.query_row(
-        "SELECT COALESCE(SUM(total),0) FROM (
+        &format!("SELECT COALESCE(SUM(total),0) FROM (
           SELECT amount + COALESCE(fee,0) AS total FROM audit_log a
-          WHERE action IN ('confirm_send','approve_send','pay_url','pay_x402','x402_pay','swap_execute','session_open')
-          AND error IS NULL AND amount >= 0
-          AND timestamp >= strftime('%Y-%m-%dT%H:%M:%fZ','now','-1 day')
-          AND NOT EXISTS(SELECT 1 FROM spend_reservations r WHERE r.txid = a.txid)
+          WHERE {counted} AND amount >= 0
           UNION ALL
           SELECT amount + fee FROM spend_reservations
           WHERE timestamp >= strftime('%Y-%m-%dT%H:%M:%fZ','now','-1 day')
-        )", [], |r| r.get(0))?;
+        )"), [], |r| r.get(0))?;
     Ok(u64::try_from(total)?)
+}
+
+/// Check the minimum interval against the last reservation on disk, so that it also holds
+/// between separate runs of the CLI.
+pub fn check_spend_interval(data_dir: &str, policy: &crate::policy::SpendingPolicy) -> Result<()> {
+    interval_on(&open_audit_db(data_dir)?, policy)
+}
+
+fn interval_on(conn: &Connection, policy: &crate::policy::SpendingPolicy) -> Result<()> {
+    if policy.min_spend_interval_ms == 0 {
+        return Ok(());
+    }
+    let elapsed: Option<f64> = conn.query_row(
+        "SELECT (julianday('now') - julianday(MAX(timestamp))) * 86400000.0 FROM spend_reservations",
+        [], |r| r.get(0))?;
+    if let Some(elapsed) = elapsed {
+        // Negative after the clock was set back: treated as just now.
+        let elapsed_ms = elapsed.max(0.0) as u64;
+        if elapsed_ms < policy.min_spend_interval_ms {
+            anyhow::bail!("{}", crate::policy::PolicyViolation::RateLimited {
+                min_interval_ms: policy.min_spend_interval_ms, elapsed_ms });
+        }
+    }
+    Ok(())
 }
 
 /// Atomically check policy and reserve amount + fee BEFORE signing.
@@ -188,6 +219,7 @@ fn reserve(data_dir: &str, address: &str, amount: u64, fee: u64, context_id: &Op
             anyhow::bail!("{earlier}");
         }
     }
+    interval_on(&tx, policy)?;
     let spent = spent_on(&tx)?;
     crate::policy::check_proposal(policy, address, total, context_id, spent)
         .map_err(|e| anyhow::anyhow!("{e}"))?;
@@ -265,6 +297,30 @@ mod tests {
         settle_spend(d,id,"new").unwrap();
         log_event(d,"confirm_send",Some("a"),Some(60),Some(2),None,Some("new"),None).unwrap();
         assert_eq!(daily_spent(d).unwrap(),90);
+        std::fs::remove_dir_all(path).unwrap();
+    }
+    #[test]
+    fn cli_payments_count_and_the_evm_leg_is_not_counted_twice() {
+        let path=dir(); let d=path.to_str().unwrap();
+        log_event(d,"pay",Some("a"),Some(20),Some(2),None,Some("p"),None).unwrap();
+        log_event(d,"pay_cross_chain_swap",Some("a"),Some(30),Some(3),None,Some("s"),None).unwrap();
+        log_event(d,"pay_cross_chain",Some("0xa"),Some(30),None,None,Some("evm:1"),None).unwrap();
+        log_event(d,"pay",Some("a"),Some(500),None,None,None,Some("refused")).unwrap();
+        assert_eq!(daily_spent(d).unwrap(),55);
+        std::fs::remove_dir_all(path).unwrap();
+    }
+    #[test]
+    fn the_interval_holds_across_processes() {
+        let path=dir(); let d=path.to_str().unwrap();
+        let policy=crate::policy::SpendingPolicy{min_spend_interval_ms:60_000,..Default::default()};
+        check_spend_interval(d,&policy).unwrap();
+        reserve_spend(d,"a",1,1,&None,&policy).unwrap();
+        // Nothing here touches the in-memory limiter, which a new process starts without.
+        assert!(check_spend_interval(d,&policy).unwrap_err().to_string().contains("RATE_LIMITED"));
+        assert!(reserve_spend(d,"a",1,1,&None,&policy).unwrap_err().to_string().contains("RATE_LIMITED"));
+        open_audit_db(d).unwrap().execute("UPDATE spend_reservations SET
+            timestamp = strftime('%Y-%m-%dT%H:%M:%fZ','now','-61 seconds')",[]).unwrap();
+        reserve_spend(d,"a",1,1,&None,&policy).unwrap();
         std::fs::remove_dir_all(path).unwrap();
     }
     #[test]
