@@ -150,7 +150,7 @@ void main() {
   });
 
   testWidgets('the recipient comes before the shop, also with large text', (tester) async {
-    tester.view.physicalSize = const Size(393, 1600);
+    tester.view.physicalSize = const Size(393, 2000);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
