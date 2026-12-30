@@ -127,11 +127,13 @@ pub async fn cmd_wallet_init(cfg: &Config) -> Result<()> {
         "mcpServers": {
             "zipher": {
                 "command": "zipher-mcp-server",
+                // Read from the environment, never the passphrase itself.
+                "env": { "OWS_PASSPHRASE": "${OWS_PASSPHRASE}" },
             }
         }
     });
     if testnet {
-        mcp_config["mcpServers"]["zipher"]["env"] = serde_json::json!({ "ZIPHER_TESTNET": "1" });
+        mcp_config["mcpServers"]["zipher"]["env"]["ZIPHER_TESTNET"] = "1".into();
     }
 
     #[derive(Serialize)]
@@ -464,20 +466,29 @@ pub async fn cmd_balance(cfg: &Config) -> Result<()> {
     print_ok(&balance, cfg.human, |b| {
         let total = balance_total(b);
         let total_zec = total as f64 / 1e8;
-        println!("Balance: {:.8} ZEC ({} zat)", total_zec, total);
-        println!();
-        println!("  Shielded (Ironwood): {} zat", b.ironwood);
-        println!("  Shielded (Orchard):  {} zat", b.orchard);
-        println!("  Shielded (Sapling):  {} zat", b.sapling);
-        println!("  Transparent:         {} zat", b.transparent);
+        let unit = if cfg.network == zcash_protocol::consensus::Network::TestNetwork {
+            "TAZ (testnet)"
+        } else {
+            "ZEC"
+        };
+        println!("Spendable: {:.8} {} ({} zat)", total_zec, unit, total);
         let pending = b.unconfirmed_sapling
             + b.unconfirmed_orchard
             + b.unconfirmed_ironwood
             + b.unconfirmed_transparent;
         if pending > 0 {
-            println!();
-            println!("  Pending:             {} zat", pending);
+            println!(
+                "Pending:   {:.8} {} ({} zat), spendable once confirmed",
+                pending as f64 / 1e8,
+                unit,
+                pending
+            );
         }
+        println!();
+        println!("  Shielded (Ironwood): {} zat", b.ironwood);
+        println!("  Shielded (Orchard):  {} zat", b.orchard);
+        println!("  Shielded (Sapling):  {} zat", b.sapling);
+        println!("  Transparent:         {} zat", b.transparent);
     });
 
     zipher_engine::wallet::close().await;

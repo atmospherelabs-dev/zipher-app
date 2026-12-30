@@ -13,9 +13,11 @@ Fixes problems that stopped new users and their agents. If you use 0.4.0 with Cl
 ## CLI
 
 - A new wallet can show its balance and prepare payments right after its first sync.
+- The balance shows change from a recent payment as pending. Before, a wallet could read 0 until that payment confirmed.
 - `send propose` checks the spending limits before the balance.
 - Clearer messages when the balance is too low or the wallet is not synced.
 - `wallet init --testnet` prints a testnet MCP configuration and backup command.
+- The MCP configuration that `wallet init` prints includes `OWS_PASSPHRASE`, read from your environment. Without it the server could not send.
 - Logs go to stderr, so they no longer mix with `--human` output.
 - `zipher-cli` works as a second name for `zipher`, so `npx @cipherpay/zipher-cli` runs.
 

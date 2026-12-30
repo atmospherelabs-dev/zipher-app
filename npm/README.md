@@ -26,7 +26,10 @@ zipher --testnet --human balance
 
 zipher --testnet send propose --to <address> --amount 100000
 zipher --testnet send confirm
+zipher --testnet transactions     # height 0 means still confirming
 ```
+
+After a payment, the change shows as pending until the payment confirms, usually within a few minutes. It can be the whole balance. Sync again to spend it.
 
 Testnet and mainnet wallets are kept apart, in `~/.zipher/testnet` and `~/.zipher/mainnet`. For the MCP server, set `ZIPHER_TESTNET=1`.
 
@@ -59,9 +62,6 @@ zipher swap execute --to USDC --chain base --amount 1000000 --recipient <address
 
 # Merge many small notes, so that larger payments fit in one transaction
 zipher consolidate
-
-# Ask your phone before larger payments made through the MCP server
-zipher pair
 ```
 
 ## MCP server
@@ -108,7 +108,7 @@ An agent cannot change the spending policy through MCP. Use `zipher policy` your
 - **Encrypted vault** — seed phrase encrypted at rest (OWS standard)
 - **Process hardening** — core dumps disabled, ptrace blocked
 - **Spending policies** — per-transaction limits, daily caps, address allowlists
-- **Phone approval** — with a paired Zipher phone, `propose_send` and `pay_invoice` above the threshold wait for your approval there. Without one they are refused. Paywalls, swaps and sessions above the threshold are always refused
+- **Phone approval** — payments above the threshold need your approval on a paired phone, and are refused without one. Pairing changes in the next release: `zipher pair` in 0.4 does not work with the current relay, so until then these payments are refused
 - **Audit logging** — every agent action logged with timestamps
 - **Lock/unlock** — seed cleared from memory when wallet is locked
 
@@ -123,7 +123,7 @@ approval_threshold = 5000000  # 0.05 ZEC requires human approval
 allowlist = []             # Empty = any address allowed
 ```
 
-With these defaults the per-transaction limit is below the approval threshold, so larger payments are refused rather than sent to your phone. To be asked instead, raise the limit:
+With these defaults the per-transaction limit is below the approval threshold, so larger payments are refused rather than sent to your phone. Once your phone is paired (next release), raise the limit to be asked instead:
 
 ```bash
 zipher policy set --field max_per_tx --value 10000000
