@@ -946,6 +946,9 @@ async fn sync_once(
             p.latest_height = u32::from(tip_height);
             p.connection_error = None;
         }
+        // A wallet that is already up to date has no blocks to scan, so nothing
+        // below would report its height until the next block arrives.
+        update_synced_progress(&mut db_data, 0, false).await;
         emit_progress_event("phase_changed", None, None).await;
 
         update_subtree_roots(&mut lwd, &mut db_data, &params, tip_height).await?;

@@ -8,17 +8,40 @@ Headless Zcash light wallet for AI agents. Shielded payments, spending policies,
 npm install -g @cipherpay/zipher-cli
 ```
 
-Installs two binaries: `zipher` (CLI) and `zipher-mcp-server` (MCP server for AI agents).
+Installs `zipher` (CLI, also available as `zipher-cli`) and `zipher-mcp-server` (MCP server for AI agents).
+
+## Try it on testnet
+
+Testnet coins (TAZ) are free and worth nothing. Add `--testnet` to every command:
+
+```bash
+# The wallet's vault needs a passphrase. Type it here (nothing is shown), or
+# set it from a secret manager. Don't put it in a script or chat.
+read -rs OWS_PASSPHRASE && export OWS_PASSPHRASE
+
+zipher --testnet wallet init
+zipher --testnet address          # paste the address into https://fauzec.com
+zipher --testnet sync start       # run again after the coins arrive
+zipher --testnet --human balance
+
+zipher --testnet send propose --to <address> --amount 100000
+zipher --testnet send confirm
+```
+
+Testnet and mainnet wallets are kept apart, in `~/.zipher/testnet` and `~/.zipher/mainnet`. For the MCP server, set `ZIPHER_TESTNET=1`.
 
 ## Quick start
 
+These commands use mainnet, with real ZEC.
+
 ```bash
-# The wallet's vault needs a passphrase. Set it from a secret manager or a
-# private terminal, not in a script or chat.
-export OWS_PASSPHRASE
+read -rs OWS_PASSPHRASE && export OWS_PASSPHRASE
 
 # Create the encrypted wallet and a cautious spending policy
 zipher wallet init
+
+# Write down the recovery phrase, in a private terminal
+zipher --human wallet backup --show-recovery
 
 zipher sync start
 zipher --human balance
@@ -49,15 +72,21 @@ For AI agent frameworks (Claude, Cursor, etc.), add to your MCP config:
 {
   "mcpServers": {
     "zipher": {
-      "command": "zipher-mcp-server"
+      "command": "zipher-mcp-server",
+      "env": {
+        "OWS_PASSPHRASE": "${OWS_PASSPHRASE}",
+        "ZIPHER_TESTNET": "1"
+      }
     }
   }
 }
 ```
 
+Remove `ZIPHER_TESTNET` to use mainnet. Claude Code replaces `${OWS_PASSPHRASE}` with the value from the terminal you start it in, so the passphrase stays out of the file. Other clients may not: check theirs.
+
 The MCP server reads the wallet from the encrypted OWS vault created by `zipher wallet init`. It needs `OWS_PASSPHRASE` from the MCP host's secret storage; without it the read-only tools work and signing stays locked.
 
-### MCP tools
+### Main MCP tools
 
 | Tool | Description |
 |------|-------------|
