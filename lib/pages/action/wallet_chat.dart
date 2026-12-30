@@ -1132,7 +1132,7 @@ class _WalletChatState extends State<_WalletChat> with WidgetsBindingObserver {
       ]);
 
   Future<bool> _canSend() async {
-    if (!_account.canPay || await _wallet.isActiveFrostWallet()) {
+    if (!_account.canPay) {
       _message(
           'This wallet needs the dedicated signing flow. Open the wallet overview to send.',
           card: TextButton(

@@ -148,6 +148,11 @@ void main() {
     });
   });
 
+  test('a held request says which way to switch', () {
+    expect(hitlOtherNetworkMessage('Claude', testnet: false), contains('Turn on Testnet Mode'));
+    expect(hitlOtherNetworkMessage('Claude', testnet: true), contains('Turn off Testnet Mode'));
+  });
+
   group('CipherPay on testnet', () {
     const uuid = '123e4567-e89b-42d3-a456-426614174000';
     final memo = base64Url.encode(utf8.encode('CP-ABC12345')).replaceAll('=', '');

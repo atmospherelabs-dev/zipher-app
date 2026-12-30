@@ -42,7 +42,7 @@
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <!-- zipher://pair (agent approvals) and zipher://frost/approve -->
+                <!-- zipher://pair (agent approvals) -->
                 <data android:scheme="zipher"/>
             </intent-filter>
             <!-- Gift links: https://zipher.to/gift#v=1&key=… (the key stays in the

@@ -49,6 +49,8 @@
 	<false/>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>NSFaceIDUsageDescription</key>
+	<string>Zipher uses Face ID to unlock the app and confirm payments.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Camera permission is required for barcode scanning.</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>

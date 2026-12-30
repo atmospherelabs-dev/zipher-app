@@ -448,6 +448,9 @@ class SEn extends S {
   String get next => 'Next';
 
   @override
+  String get authenticationNotConfirmed => 'Couldn’t confirm it’s you';
+
+  @override
   String get noAuthenticationMethod => 'No Authentication Method';
 
   @override

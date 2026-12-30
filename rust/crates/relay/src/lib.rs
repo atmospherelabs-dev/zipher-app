@@ -1,4 +1,5 @@
-//! Blind relay for Zipher HITL approvals (protocol v1).
+//! Blind relay for Zipher HITL approvals (protocol v2, and v1 for released
+//! CLIs and apps that predate it).
 //!
 //! It stores SHA-256 hashes of each side's bearer token and opaque ciphertexts.
 //! It never sees keys, pairing secrets or payment details, and it does not log
@@ -13,6 +14,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -20,13 +22,28 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
-use zipher_hitl_protocol::wire::{PendingRequests, PostRequest, RegisterChannel, MAX_BLOB_CHARS};
-use zipher_hitl_protocol::{pow_ok, token_matches, unb64, PairResponse, Sealed, MAX_REQUEST_TTL_SECS, REGISTER_POW_BITS};
+use zipher_hitl_protocol::wire::{
+    PairResponseV1, PairStep, PendingRequests, PostRequest, RegisterChannel, Revoked, WakeTarget, WorkNeeded,
+    MAX_BLOB_CHARS, MAX_PAIR_CHARS,
+};
+use zipher_hitl_protocol::{
+    pow_ok, token_matches, unb64, Sealed, Side, MAX_POW_BITS, MAX_REQUEST_TTL_SECS, REGISTER_POW_BITS,
+};
 
 pub const MAX_OPEN_REQUESTS: usize = 8;
-pub const MAX_CHANNELS: usize = 50_000;
+/// Open requests plus answers waiting to be read, per mailbox.
+const MAX_MESSAGES: usize = 2 * MAX_OPEN_REQUESTS;
+/// Messages held in memory across all mailboxes.
+const MAX_ALL_MESSAGES: usize = 20_000;
+/// Beyond that, and up to this many, only mailboxes that hold nothing may post:
+/// whoever fills many mailboxes cannot stop someone's single request.
+const MAX_FIRST_MESSAGES: usize = 40_000;
+pub const MAX_CHANNELS: usize = 100_000;
 pub const UNPAIRED_TTL: Duration = Duration::from_secs(600);
-pub const REGISTRATIONS_PER_MINUTE: u32 = 600;
+/// Registrations a minute before the relay asks for more work. Each doubling
+/// beyond this adds one bit, so a flood pays more instead of locking out
+/// everyone else.
+pub const CALM_REGISTRATIONS: u32 = 120;
 /// A day's mailbox registered but never used is dropped after this long, so
 /// registrations alone cannot fill the relay.
 pub const UNUSED_TTL: Duration = Duration::from_secs(3600);
@@ -34,29 +51,31 @@ pub const UNUSED_TTL: Duration = Duration::from_secs(3600);
 pub const MIN_REQUEST_TTL_SECS: u64 = 60;
 /// At most one wake-up push per mailbox in this window.
 pub const PUSH_INTERVAL: Duration = Duration::from_secs(30);
-/// A day's mailbox nobody touched for this long is dropped.
-pub const IDLE_TTL: Duration = Duration::from_secs(3 * 86_400);
+/// A mailbox serves one day, so none is kept longer than this, used or not.
+pub const DAY_TTL: Duration = Duration::from_secs(26 * 3600);
+/// v1 phones prepare a week of mailboxes ahead with their wake-up target.
+pub const PREPARED_TTL: Duration = Duration::from_secs(9 * 86_400);
 /// Revoked mailboxes answer 410 for this long, so a phone learns it was unpaired.
 pub const REVOKED_TTL_SECS: u64 = 8 * 86_400;
 const BODY_LIMIT: usize = 16 * 1024;
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Side {
-    Agent,
-    Phone,
-}
 
 #[derive(Clone, Serialize, Deserialize)]
 struct StoredChannel {
     agent_hash: [u8; 32],
     phone_hash: [u8; 32],
     paired: bool,
-    /// Optional wake-up target. Persisted so pushes survive a relay restart.
+    /// v1 only: wake-up target. In v2 the agent sends it with each request.
     #[serde(default)]
-    push: Option<push::PushTarget>,
+    push: Option<WakeTarget>,
+    /// Sealed by the phone for the agent: where to send wake-ups.
+    #[serde(default)]
+    wake_note: Option<Sealed>,
     /// Set when either side unpaired.
     #[serde(default)]
     revoked_at: Option<u64>,
+    /// Sealed proof for the other side that its peer did it.
+    #[serde(default)]
+    revoke_proof: Option<Sealed>,
 }
 
 struct Channel {
@@ -65,16 +84,111 @@ struct Channel {
     last_active: Instant,
     /// Any authenticated call since registration.
     used: bool,
+    /// Has held something worth keeping: a request, wake-up note or target.
+    carried: bool,
     last_push: Option<Instant>,
-    pair_blob: Option<PairResponse>,
+    pair_v1: Option<PairResponseV1>,
+    pair_steps: HashMap<PairStage, PairStep>,
     requests: HashMap<String, PostRequest>,
     decisions: HashMap<String, (Sealed, u64)>,
+}
+
+impl Channel {
+    fn new(stored: StoredChannel, restored: bool) -> Self {
+        Self {
+            carried: restored && (stored.push.is_some() || stored.wake_note.is_some()),
+            stored,
+            created: Instant::now(),
+            last_active: Instant::now(),
+            used: restored,
+            last_push: None,
+            pair_v1: None,
+            pair_steps: HashMap::new(),
+            requests: HashMap::new(),
+            decisions: HashMap::new(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum PairStage {
+    Commit,
+    Nonce,
+    Reveal,
+    Result,
+}
+
+impl PairStage {
+    fn sender(self) -> Side {
+        match self {
+            Self::Commit | Self::Reveal => Side::Phone,
+            Self::Nonce | Self::Result => Side::Agent,
+        }
+    }
+    fn reader(self) -> Side {
+        match self.sender() {
+            Side::Agent => Side::Phone,
+            Side::Phone => Side::Agent,
+        }
+    }
 }
 
 struct Inner {
     channels: HashMap<[u8; 16], Channel>,
     window_start: Instant,
-    registrations_in_window: u32,
+    registrations: u32,
+    last_window: u32,
+    /// Messages held; exact after each sweep.
+    messages: usize,
+    /// Something saved to disk changed.
+    dirty: bool,
+}
+
+impl Inner {
+    /// Work the next registration must show.
+    fn work_bits(&mut self) -> u32 {
+        let minutes = self.window_start.elapsed().as_secs() / 60;
+        if minutes > 0 {
+            self.last_window = if minutes == 1 { self.registrations } else { 0 };
+            self.registrations = 0;
+            self.window_start = Instant::now();
+        }
+        let load = self.registrations.max(self.last_window) / CALM_REGISTRATIONS;
+        // Filling the relay slowly gets more expensive too: 2 bits for each
+        // quarter of it in use beyond the first.
+        let quarters = (4 * self.channels.len() / MAX_CHANNELS).max(4 * self.messages / MAX_ALL_MESSAGES);
+        let fill = 2 * quarters.min(4).saturating_sub(1) as u32;
+        (REGISTER_POW_BITS + (u32::BITS - load.leading_zeros()) + fill).min(MAX_POW_BITS)
+    }
+
+    /// Free a place when full: a mailbox that never held anything first, then
+    /// one holding no message now, since its owner simply registers it again,
+    /// then the oldest unpairing record.
+    fn make_room(&mut self) -> bool {
+        if self.channels.len() < MAX_CHANNELS {
+            return true;
+        }
+        let spare = |c: &Channel| match c.stored.revoked_at {
+            Some(_) => Some(2),
+            None if !c.carried => Some(0),
+            None if c.requests.is_empty() && c.decisions.is_empty() => Some(1),
+            None => None,
+        };
+        let found = self
+            .channels
+            .iter()
+            .filter_map(|(id, c)| Some(((spare(c)?, c.last_active), *id)))
+            .min_by_key(|(rank, _)| *rank);
+        match found {
+            Some((_, id)) => {
+                self.channels.remove(&id);
+                self.dirty = true;
+                true
+            }
+            None => false,
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -117,7 +231,10 @@ impl Relay {
             inner: Arc::new(Mutex::new(Inner {
                 channels: HashMap::new(),
                 window_start: Instant::now(),
-                registrations_in_window: 0,
+                registrations: 0,
+                last_window: 0,
+                messages: 0,
+                dirty: false,
             })),
             state_file,
             apns: None,
@@ -142,41 +259,51 @@ impl Relay {
         let mut inner = self.inner.lock().await;
         for (id, stored) in saved {
             let Ok(id) = unb64::<16>(&id) else { continue };
-            inner.channels.insert(
-                id,
-                Channel {
-                    stored,
-                    created: Instant::now(),
-                    last_active: Instant::now(),
-                    used: true,
-                    last_push: None,
-                    pair_blob: None,
-                    requests: HashMap::new(),
-                    decisions: HashMap::new(),
-                },
-            );
+            inner.channels.insert(id, Channel::new(stored, true));
         }
         Ok(inner.channels.len())
     }
 
-    async fn persist(&self, inner: &Inner) {
-        let Some(path) = &self.state_file else { return };
-        let saved: HashMap<String, &StoredChannel> = inner
-            .channels
-            .iter()
-            .filter(|(_, c)| c.stored.paired || c.stored.revoked_at.is_some())
-            .map(|(id, c)| (zipher_hitl_protocol::b64(id), &c.stored))
-            .collect();
-        let Ok(json) = serde_json::to_vec(&saved) else { return };
-        let tmp = path.with_extension("tmp");
-        if tokio::fs::write(&tmp, json).await.is_ok() {
+    /// Write paired and revoked mailboxes to disk if any changed. Requests are
+    /// never written, and nobody waits for the disk.
+    pub async fn flush(&self) -> anyhow::Result<()> {
+        let Some(path) = &self.state_file else { return Ok(()) };
+        let json = {
+            let mut inner = self.inner.lock().await;
+            if !std::mem::take(&mut inner.dirty) {
+                return Ok(());
+            }
+            let saved: HashMap<String, &StoredChannel> = inner
+                .channels
+                .iter()
+                .filter(|(_, c)| c.stored.paired || c.stored.revoked_at.is_some())
+                .map(|(id, c)| (zipher_hitl_protocol::b64(id), &c.stored))
+                .collect();
+            serde_json::to_vec(&saved)?
+        };
+        let path = path.clone();
+        let written = tokio::task::spawn_blocking(move || -> std::io::Result<()> {
+            use std::io::Write;
+            let tmp = path.with_extension("tmp");
+            let _ = std::fs::remove_file(&tmp);
+            let mut opts = std::fs::OpenOptions::new();
+            opts.write(true).create_new(true);
             #[cfg(unix)]
             {
-                use std::os::unix::fs::PermissionsExt;
-                let _ = tokio::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600)).await;
+                use std::os::unix::fs::OpenOptionsExt;
+                opts.mode(0o600);
             }
-            let _ = tokio::fs::rename(&tmp, path).await;
+            let mut f = opts.open(&tmp)?;
+            f.write_all(&json)?;
+            f.sync_all()?;
+            std::fs::rename(&tmp, &path)
+        })
+        .await?;
+        if let Err(e) = written {
+            self.inner.lock().await.dirty = true;
+            return Err(e.into());
         }
+        Ok(())
     }
 
     /// Drop expired messages, abandoned pairings, idle day mailboxes and old
@@ -187,17 +314,19 @@ impl Relay {
         let before = inner.channels.len();
         inner.channels.retain(|_, c| match c.stored.revoked_at {
             Some(at) => now < at + REVOKED_TTL_SECS,
-            None if c.stored.paired && !c.used => c.created.elapsed() < UNUSED_TTL,
-            None if c.stored.paired => c.last_active.elapsed() < IDLE_TTL,
-            None => c.created.elapsed() < UNPAIRED_TTL,
+            None if !c.stored.paired => c.created.elapsed() < UNPAIRED_TTL,
+            None if c.stored.push.is_some() => c.created.elapsed() < PREPARED_TTL,
+            None if !c.used => c.created.elapsed() < UNUSED_TTL,
+            None => c.created.elapsed() < DAY_TTL,
         });
+        let mut messages = 0;
         for c in inner.channels.values_mut() {
             c.requests.retain(|_, r| r.expires_at >= now);
             c.decisions.retain(|_, (_, exp)| *exp >= now);
+            messages += c.requests.len() + c.decisions.len();
         }
-        if inner.channels.len() != before {
-            self.persist(&inner).await;
-        }
+        inner.messages = messages;
+        inner.dirty |= inner.channels.len() != before;
     }
 
     pub fn router(self) -> Router {
@@ -205,10 +334,13 @@ impl Relay {
             .route("/health", get(|| async { "ok" }))
             .route("/v1/channels", post(register))
             .route("/v1/channels/{c}/revoke", post(revoke))
-            .route("/v1/channels/{c}/pair", post(post_pair).get(get_pair))
+            .route("/v1/channels/{c}/pair", post(post_pair_v1).get(get_pair_v1))
+            .route("/v1/channels/{c}/pair/{stage}", post(post_pair_step).get(get_pair_step))
+            .route("/v1/channels/{c}/wake", post(put_wake_note).get(get_wake_note))
             .route("/v1/channels/{c}/push", post(put_push))
             .route("/v1/channels/{c}/push/clear", post(delete_push))
             .route("/v1/channels/{c}/requests", post(post_request).get(get_requests))
+            .route("/v1/channels/{c}/requests/{id}/cancel", post(cancel_request))
             .route("/v1/channels/{c}/decisions/{id}", post(post_decision).get(get_decision))
             .layer(DefaultBodyLimit::max(BODY_LIMIT))
             .with_state(self)
@@ -232,8 +364,10 @@ fn authed<'a>(inner: &'a mut Inner, c: &str, headers: &HeaderMap, side: Side) ->
     Some(ch)
 }
 
-fn gone() -> Response {
-    err(StatusCode::GONE, "unpaired")
+/// The mailbox was unpaired. The proof lets the caller check that its peer did
+/// it; without one it must not take the relay's word.
+fn gone(ch: &Channel) -> Response {
+    (StatusCode::GONE, Json(Revoked { proof: ch.stored.revoke_proof.clone() })).into_response()
 }
 
 async fn register(State(relay): State<Relay>, Json(body): Json<RegisterChannel>) -> Response {
@@ -247,67 +381,107 @@ async fn register(State(relay): State<Relay>, Json(body): Json<RegisterChannel>)
     if agent_hash == phone_hash {
         return err(StatusCode::BAD_REQUEST, "invalid channel registration");
     }
-    if !pow_ok(&id, body.pow, REGISTER_POW_BITS) {
-        return err(StatusCode::FORBIDDEN, "proof of work required");
-    }
     let mut inner = relay.inner.lock().await;
-    if inner.window_start.elapsed() > Duration::from_secs(60) {
-        inner.window_start = Instant::now();
-        inner.registrations_in_window = 0;
-    }
-    if inner.registrations_in_window >= REGISTRATIONS_PER_MINUTE || inner.channels.len() >= MAX_CHANNELS {
-        return err(StatusCode::TOO_MANY_REQUESTS, "try again later");
-    }
     if inner.channels.contains_key(&id) {
         return err(StatusCode::CONFLICT, "channel exists");
     }
-    inner.registrations_in_window += 1;
-    inner.channels.insert(
-        id,
-        Channel {
-            stored: StoredChannel { agent_hash, phone_hash, paired: body.rotated, push: None, revoked_at: None },
-            created: Instant::now(),
-            last_active: Instant::now(),
-            used: false,
-            last_push: None,
-            pair_blob: None,
-            requests: HashMap::new(),
-            decisions: HashMap::new(),
-        },
-    );
+    let pow_bits = inner.work_bits();
+    if !pow_ok(&id, body.pow, pow_bits) {
+        let needed = WorkNeeded { error: "proof of work required".into(), pow_bits };
+        return (StatusCode::FORBIDDEN, Json(needed)).into_response();
+    }
+    if !inner.make_room() {
+        return err(StatusCode::TOO_MANY_REQUESTS, "try again later");
+    }
+    inner.registrations += 1;
+    let stored = StoredChannel {
+        agent_hash,
+        phone_hash,
+        paired: body.rotated,
+        push: None,
+        wake_note: None,
+        revoked_at: None,
+        revoke_proof: None,
+    };
+    inner.channels.insert(id, Channel::new(stored, false));
+    inner.dirty |= body.rotated;
     StatusCode::CREATED.into_response()
 }
 
-async fn post_pair(
+// The four pairing messages. Each is written once and can be read again, so a
+// lost reply does not end the pairing.
+async fn post_pair_step(
+    State(relay): State<Relay>,
+    Path((c, stage)): Path<(String, PairStage)>,
+    headers: HeaderMap,
+    Json(body): Json<PairStep>,
+) -> Response {
+    if body.body.len() > MAX_PAIR_CHARS {
+        return err(StatusCode::BAD_REQUEST, "invalid pairing message");
+    }
+    let mut inner = relay.inner.lock().await;
+    let Some(ch) = authed(&mut inner, &c, &headers, stage.sender()) else { return not_found() };
+    if ch.stored.revoked_at.is_some() {
+        return gone(ch);
+    }
+    if ch.stored.paired || ch.pair_v1.is_some() || ch.pair_steps.get(&stage).is_some_and(|s| *s != body) {
+        return err(StatusCode::CONFLICT, "already answered");
+    }
+    ch.pair_steps.insert(stage, body);
+    StatusCode::CREATED.into_response()
+}
+
+async fn get_pair_step(
+    State(relay): State<Relay>,
+    Path((c, stage)): Path<(String, PairStage)>,
+    headers: HeaderMap,
+) -> Response {
+    let mut inner = relay.inner.lock().await;
+    let Some(ch) = authed(&mut inner, &c, &headers, stage.reader()) else { return not_found() };
+    match ch.pair_steps.get(&stage) {
+        Some(step) => Json(step.clone()).into_response(),
+        None => StatusCode::NO_CONTENT.into_response(),
+    }
+}
+
+async fn post_pair_v1(
     State(relay): State<Relay>,
     Path(c): Path<String>,
     headers: HeaderMap,
-    Json(body): Json<PairResponse>,
+    Json(body): Json<PairResponseV1>,
 ) -> Response {
     if body.phone_x25519.len() > 64 || body.phone_ed25519.len() > 64 || body.mac.len() > 64 {
         return err(StatusCode::BAD_REQUEST, "invalid pairing response");
     }
     let mut inner = relay.inner.lock().await;
     let Some(ch) = authed(&mut inner, &c, &headers, Side::Phone) else { return not_found() };
-    if ch.stored.paired || ch.pair_blob.is_some() {
+    if ch.stored.paired || ch.pair_v1.is_some() || !ch.pair_steps.is_empty() {
         return err(StatusCode::CONFLICT, "already paired");
     }
-    ch.pair_blob = Some(body);
+    ch.pair_v1 = Some(body);
     StatusCode::CREATED.into_response()
 }
 
-async fn get_pair(State(relay): State<Relay>, Path(c): Path<String>, headers: HeaderMap) -> Response {
+async fn get_pair_v1(State(relay): State<Relay>, Path(c): Path<String>, headers: HeaderMap) -> Response {
     let mut inner = relay.inner.lock().await;
     let Some(ch) = authed(&mut inner, &c, &headers, Side::Agent) else { return not_found() };
-    let Some(blob) = ch.pair_blob.take() else {
+    let Some(blob) = ch.pair_v1.take() else {
         return StatusCode::NO_CONTENT.into_response();
     };
     ch.stored.paired = true;
-    relay.persist(&inner).await;
+    inner.dirty = true;
     Json(blob).into_response()
 }
 
-async fn revoke(State(relay): State<Relay>, Path(c): Path<String>, headers: HeaderMap) -> Response {
+async fn revoke(State(relay): State<Relay>, Path(c): Path<String>, headers: HeaderMap, body: Bytes) -> Response {
+    let proof = if body.is_empty() {
+        None
+    } else {
+        match serde_json::from_slice::<Revoked>(&body) {
+            Ok(Revoked { proof }) if proof.as_ref().is_none_or(sealed_ok) => proof,
+            _ => return err(StatusCode::BAD_REQUEST, "invalid proof"),
+        }
+    };
     let mut inner = relay.inner.lock().await;
     let ch = match authed(&mut inner, &c, &headers, Side::Agent) {
         Some(ch) => ch,
@@ -317,11 +491,18 @@ async fn revoke(State(relay): State<Relay>, Path(c): Path<String>, headers: Head
         },
     };
     ch.stored.revoked_at.get_or_insert(now_unix());
+    if ch.stored.revoke_proof.is_none() {
+        ch.stored.revoke_proof = proof;
+    }
     ch.stored.push = None;
-    ch.pair_blob = None;
+    ch.stored.wake_note = None;
+    ch.pair_v1 = None;
+    ch.pair_steps.clear();
+    let removed = ch.requests.len() + ch.decisions.len();
     ch.requests.clear();
     ch.decisions.clear();
-    relay.persist(&inner).await;
+    inner.messages = inner.messages.saturating_sub(removed);
+    inner.dirty = true;
     StatusCode::NO_CONTENT.into_response()
 }
 
@@ -329,20 +510,23 @@ async fn post_request(
     State(relay): State<Relay>,
     Path(c): Path<String>,
     headers: HeaderMap,
-    Json(body): Json<PostRequest>,
+    Json(mut body): Json<PostRequest>,
 ) -> Response {
     let now = now_unix();
+    let wake = body.wake.take();
     if !valid_approval_id(&body.approval_id)
         || !sealed_ok(&body.sealed)
+        || wake.as_ref().is_some_and(|w| w.validate().is_err())
         || body.expires_at < now + MIN_REQUEST_TTL_SECS
         || body.expires_at > now + MAX_REQUEST_TTL_SECS
     {
         return err(StatusCode::BAD_REQUEST, "invalid request");
     }
     let mut inner = relay.inner.lock().await;
+    let (full, crowded) = (inner.messages >= MAX_FIRST_MESSAGES, inner.messages >= MAX_ALL_MESSAGES);
     let Some(ch) = authed(&mut inner, &c, &headers, Side::Agent) else { return not_found() };
     if ch.stored.revoked_at.is_some() {
-        return gone();
+        return gone(ch);
     }
     if !ch.stored.paired {
         return err(StatusCode::CONFLICT, "not paired");
@@ -351,18 +535,22 @@ async fn post_request(
     if ch.requests.contains_key(&body.approval_id) || ch.decisions.contains_key(&body.approval_id) {
         return err(StatusCode::CONFLICT, "duplicate approval id");
     }
-    if ch.requests.len() >= MAX_OPEN_REQUESTS {
+    ch.decisions.retain(|_, (_, exp)| *exp >= now);
+    let held = ch.requests.len() + ch.decisions.len();
+    if full || (crowded && held > 0) || ch.requests.len() >= MAX_OPEN_REQUESTS || held >= MAX_MESSAGES {
         return err(StatusCode::TOO_MANY_REQUESTS, "too many open requests");
     }
     let expires_at = body.expires_at;
     ch.requests.insert(body.approval_id.clone(), body);
+    ch.carried = true;
     let target = match ch.last_push {
         Some(at) if at.elapsed() < PUSH_INTERVAL => None,
-        _ => ch.stored.push.clone(),
+        _ => wake.or_else(|| ch.stored.push.clone()),
     };
     if target.is_some() {
         ch.last_push = Some(Instant::now());
     }
+    inner.messages += 1;
     drop(inner);
 
     if let (Some(apns), Some(target)) = (relay.apns.clone(), target) {
@@ -377,15 +565,15 @@ async fn post_request(
 }
 
 impl Relay {
-    async fn forget_push(&self, c: &str, target: &push::PushTarget) {
+    async fn forget_push(&self, c: &str, target: &WakeTarget) {
         let Ok(id) = unb64::<16>(c) else { return };
         let mut inner = self.inner.lock().await;
         if let Some(ch) = inner.channels.get_mut(&id) {
             if ch.stored.push.as_ref() == Some(target) {
                 ch.stored.push = None;
+                inner.dirty = true;
             }
         }
-        self.persist(&inner).await;
     }
 }
 
@@ -393,7 +581,7 @@ async fn put_push(
     State(relay): State<Relay>,
     Path(c): Path<String>,
     headers: HeaderMap,
-    Json(body): Json<push::PushTarget>,
+    Json(body): Json<WakeTarget>,
 ) -> Response {
     if body.validate().is_err() {
         return err(StatusCode::BAD_REQUEST, "invalid push target");
@@ -401,13 +589,14 @@ async fn put_push(
     let mut inner = relay.inner.lock().await;
     let Some(ch) = authed(&mut inner, &c, &headers, Side::Phone) else { return not_found() };
     if ch.stored.revoked_at.is_some() {
-        return gone();
+        return gone(ch);
     }
     if !ch.stored.paired {
         return err(StatusCode::CONFLICT, "not paired");
     }
     ch.stored.push = Some(body);
-    relay.persist(&inner).await;
+    ch.carried = true;
+    inner.dirty = true;
     StatusCode::NO_CONTENT.into_response()
 }
 
@@ -415,7 +604,49 @@ async fn delete_push(State(relay): State<Relay>, Path(c): Path<String>, headers:
     let mut inner = relay.inner.lock().await;
     let Some(ch) = authed(&mut inner, &c, &headers, Side::Phone) else { return not_found() };
     ch.stored.push = None;
-    relay.persist(&inner).await;
+    inner.dirty = true;
+    StatusCode::NO_CONTENT.into_response()
+}
+
+async fn put_wake_note(
+    State(relay): State<Relay>,
+    Path(c): Path<String>,
+    headers: HeaderMap,
+    Json(body): Json<Sealed>,
+) -> Response {
+    if !sealed_ok(&body) {
+        return err(StatusCode::BAD_REQUEST, "invalid note");
+    }
+    let mut inner = relay.inner.lock().await;
+    let Some(ch) = authed(&mut inner, &c, &headers, Side::Phone) else { return not_found() };
+    if ch.stored.revoked_at.is_some() {
+        return gone(ch);
+    }
+    ch.stored.wake_note = Some(body);
+    ch.carried = true;
+    inner.dirty = true;
+    StatusCode::NO_CONTENT.into_response()
+}
+
+async fn get_wake_note(State(relay): State<Relay>, Path(c): Path<String>, headers: HeaderMap) -> Response {
+    let mut inner = relay.inner.lock().await;
+    let Some(ch) = authed(&mut inner, &c, &headers, Side::Agent) else { return not_found() };
+    match &ch.stored.wake_note {
+        Some(note) => Json(note.clone()).into_response(),
+        None => StatusCode::NO_CONTENT.into_response(),
+    }
+}
+
+/// The agent no longer needs an answer: the payment was replaced or finished.
+async fn cancel_request(
+    State(relay): State<Relay>,
+    Path((c, id)): Path<(String, String)>,
+    headers: HeaderMap,
+) -> Response {
+    let mut inner = relay.inner.lock().await;
+    let Some(ch) = authed(&mut inner, &c, &headers, Side::Agent) else { return not_found() };
+    let removed = ch.requests.remove(&id).is_some() as usize + ch.decisions.remove(&id).is_some() as usize;
+    inner.messages = inner.messages.saturating_sub(removed);
     StatusCode::NO_CONTENT.into_response()
 }
 
@@ -424,7 +655,7 @@ async fn get_requests(State(relay): State<Relay>, Path(c): Path<String>, headers
     let mut inner = relay.inner.lock().await;
     let Some(ch) = authed(&mut inner, &c, &headers, Side::Phone) else { return not_found() };
     if ch.stored.revoked_at.is_some() {
-        return gone();
+        return gone(ch);
     }
     ch.requests.retain(|_, r| r.expires_at >= now);
     let mut requests: Vec<PostRequest> = ch.requests.values().cloned().collect();
@@ -444,9 +675,13 @@ async fn post_decision(
     let mut inner = relay.inner.lock().await;
     let Some(ch) = authed(&mut inner, &c, &headers, Side::Phone) else { return not_found() };
     if ch.stored.revoked_at.is_some() {
-        return gone();
+        return gone(ch);
     }
-    // One decision per request, and only while the request is open.
+    // One decision per request, and only while the request is open. The same
+    // message again means the phone missed our reply.
+    if let Some((earlier, _)) = ch.decisions.get(&id) {
+        return if *earlier == body { StatusCode::CREATED.into_response() } else { err(StatusCode::CONFLICT, "already answered") };
+    }
     let Some(req) = ch.requests.remove(&id) else { return not_found() };
     if req.expires_at < now_unix() {
         return not_found();
@@ -463,10 +698,12 @@ async fn get_decision(
     let mut inner = relay.inner.lock().await;
     let Some(ch) = authed(&mut inner, &c, &headers, Side::Agent) else { return not_found() };
     if ch.stored.revoked_at.is_some() {
-        return gone();
+        return gone(ch);
     }
-    match ch.decisions.remove(&id) {
-        Some((sealed, exp)) if exp >= now_unix() => Json(sealed).into_response(),
+    // Kept until it expires, so a lost reply does not lose the approval. The
+    // agent uses it once.
+    match ch.decisions.get(&id) {
+        Some((sealed, exp)) if *exp >= now_unix() => Json(sealed.clone()).into_response(),
         Some(_) => not_found(),
         None if ch.requests.contains_key(&id) => StatusCode::NO_CONTENT.into_response(),
         None => not_found(),
@@ -509,50 +746,76 @@ mod tests {
     }
 
     struct Setup {
+        relay: Relay,
         app: Router,
-        agent: AgentSecret,
-        offer: PairingOffer,
-        phone: PhoneKeys,
-        pinned: PhonePublic,
+        agent: Paired,
+        signer: PhoneSigner,
+        day: DayKeys,
         c: String,
     }
 
-    async fn paired_setup() -> Setup {
-        let app = Relay::new(None).router();
-        let agent = AgentSecret::generate();
-        let offer = PairingOffer::new("https://relay.example", "agent", &agent).unwrap();
+    fn registration(id: &ChannelId, agent: &[u8; 32], phone: &[u8; 32], rotated: bool) -> serde_json::Value {
+        serde_json::json!({
+            "channel_id": b64(id),
+            "agent_token_hash": b64(&token_hash(agent)),
+            "phone_token_hash": b64(&token_hash(phone)),
+            "rotated": rotated,
+        })
+    }
+
+    fn step<T: serde::Serialize>(message: &T) -> Option<serde_json::Value> {
+        Some(serde_json::json!({ "body": serde_json::to_string(message).unwrap() }))
+    }
+
+    fn unstep<T: serde::de::DeserializeOwned>(v: &serde_json::Value) -> T {
+        serde_json::from_str(v["body"].as_str().unwrap()).unwrap()
+    }
+
+    /// Pair through the relay, then open today's mailbox.
+    async fn paired_setup_on(relay: Relay) -> Setup {
+        let app = relay.clone().router();
+        let secret = AgentSecret::generate();
+        let offer = PairingOffer::new("https://relay.example", "agent", &secret).unwrap();
         let tokens = offer.tokens();
-        let c = b64(&offer.channel_id);
-        let reg = serde_json::json!({
-            "channel_id": c,
-            "agent_token_hash": b64(&token_hash(&tokens.agent)),
-            "phone_token_hash": b64(&token_hash(&tokens.phone)),
-        });
+        let reg = registration(&offer.channel_id, &tokens.agent, &tokens.phone, false);
         assert_eq!(call(&app, "POST", "/v1/channels", None, Some(reg.clone())).await.0, StatusCode::CREATED);
         assert_eq!(call(&app, "POST", "/v1/channels", None, Some(reg)).await.0, StatusCode::CONFLICT);
 
-        // Phone side reads only the URI.
-        let phone_offer = PairingOffer::from_uri(&offer.to_uri()).unwrap();
-        let phone = PhoneKeys::generate();
-        let resp = make_pair_response(&phone_offer, &phone);
-        let pair_path = format!("/v1/channels/{c}/pair");
-        assert_eq!(
-            call(&app, "GET", &pair_path, Some(&tokens.agent), None).await.0,
-            StatusCode::NO_CONTENT
-        );
-        // The agent token cannot post as the phone.
-        assert_eq!(
-            call(&app, "POST", &pair_path, Some(&tokens.agent), Some(serde_json::to_value(&resp).unwrap())).await.0,
-            StatusCode::NOT_FOUND
-        );
-        assert_eq!(
-            call(&app, "POST", &pair_path, Some(&phone_offer.tokens().phone), Some(serde_json::to_value(&resp).unwrap())).await.0,
-            StatusCode::CREATED
-        );
-        let (s, blob) = call(&app, "GET", &pair_path, Some(&tokens.agent), None).await;
-        assert_eq!(s, StatusCode::OK);
-        let pinned = verify_pair_response(&offer, &serde_json::from_value(blob).unwrap()).unwrap();
-        Setup { app, agent, offer, phone, pinned, c }
+        let path = |stage: &str| format!("/v1/channels/{}/pair/{stage}", b64(&offer.channel_id));
+        let (a, p) = (Some(&*tokens.agent), Some(&*tokens.phone));
+        let (phone, commit) = PhonePairing::start(PairingOffer::from_uri(&offer.to_uri()).unwrap());
+        assert_eq!(call(&app, "GET", &path("commit"), a, None).await.0, StatusCode::NO_CONTENT);
+        // Each side can only write its own messages.
+        assert_eq!(call(&app, "POST", &path("commit"), a, step(&commit)).await.0, StatusCode::NOT_FOUND);
+        assert_eq!(call(&app, "POST", &path("commit"), p, step(&commit)).await.0, StatusCode::CREATED);
+        assert_eq!(call(&app, "POST", &path("commit"), p, step(&commit)).await.0, StatusCode::CREATED, "retry");
+        let (_, second) = PhonePairing::start(offer.clone());
+        assert_eq!(call(&app, "POST", &path("commit"), p, step(&second)).await.0, StatusCode::CONFLICT);
+        assert_eq!(call(&app, "POST", &path("nonsense"), p, step(&second)).await.0, StatusCode::BAD_REQUEST);
+
+        let (st, got) = call(&app, "GET", &path("commit"), a, None).await;
+        assert_eq!(st, StatusCode::OK);
+        let (answer, nonce) = AgentPairing::answer(&offer, &unstep(&got), now_unix()).unwrap();
+        assert_eq!(call(&app, "POST", &path("nonce"), a, step(&nonce)).await.0, StatusCode::CREATED);
+        let (_, got) = call(&app, "GET", &path("nonce"), p, None).await;
+        let (signer, theirs, reveal) = phone.reveal(&unstep(&got), now_unix()).unwrap();
+        assert_eq!(call(&app, "POST", &path("reveal"), p, step(&reveal)).await.0, StatusCode::CREATED);
+        let (_, got) = call(&app, "GET", &path("reveal"), a, None).await;
+        let agent = answer.finish(&offer, &secret, &unstep(&got)).unwrap();
+        assert_eq!(agent.code, theirs.code);
+        assert_eq!(call(&app, "POST", &path("result"), a, step(&agent.result(true))).await.0, StatusCode::CREATED);
+        let (_, got) = call(&app, "GET", &path("result"), p, None).await;
+        assert!(verify_pair_result(theirs.confirm_key(), &unstep(&got)).unwrap());
+
+        let day = theirs.chain.day(epoch_of(now_unix())).unwrap();
+        let reg = registration(&day.channel_id, &day.agent_token, &day.phone_token, true);
+        assert_eq!(call(&app, "POST", "/v1/channels", None, Some(reg)).await.0, StatusCode::CREATED);
+        let c = b64(&day.channel_id);
+        Setup { relay, app, agent, signer, day, c }
+    }
+
+    async fn paired_setup() -> Setup {
+        paired_setup_on(Relay::new(None)).await
     }
 
     fn request_for(now: u64) -> ApprovalRequest {
@@ -565,6 +828,7 @@ mod tests {
             memo: None,
             context_id: Some("order-9".into()),
             tool: "propose_send".into(),
+            purchase: None,
             created_at: now,
             expires_at: now + 300,
         }
@@ -573,73 +837,182 @@ mod tests {
     #[tokio::test]
     async fn full_flow_through_the_relay() {
         let s = paired_setup().await;
-        let tokens = s.offer.tokens();
+        let (a, p) = (Some(&*s.day.agent_token), Some(&*s.day.phone_token));
         let now = now_unix();
         let req = request_for(now);
-        let sealed = seal_request(&s.agent, &s.pinned, &s.offer.channel_id, &req).unwrap();
-        let post = serde_json::to_value(PostRequest { approval_id: req.approval_id.clone(), expires_at: req.expires_at, sealed }).unwrap();
+        let sealed = seal_request(&s.day, &req).unwrap();
+        let post = serde_json::json!({"approval_id": req.approval_id, "expires_at": req.expires_at, "sealed": sealed});
         let req_path = format!("/v1/channels/{}/requests", s.c);
-        assert_eq!(call(&s.app, "POST", &req_path, Some(&tokens.agent), Some(post.clone())).await.0, StatusCode::CREATED);
-        assert_eq!(call(&s.app, "POST", &req_path, Some(&tokens.agent), Some(post)).await.0, StatusCode::CONFLICT);
+        assert_eq!(call(&s.app, "POST", &req_path, a, Some(post.clone())).await.0, StatusCode::CREATED);
+        assert_eq!(call(&s.app, "POST", &req_path, a, Some(post)).await.0, StatusCode::CONFLICT);
 
         let dec_path = format!("/v1/channels/{}/decisions/{}", s.c, req.approval_id);
-        assert_eq!(call(&s.app, "GET", &dec_path, Some(&tokens.agent), None).await.0, StatusCode::NO_CONTENT);
+        assert_eq!(call(&s.app, "GET", &dec_path, a, None).await.0, StatusCode::NO_CONTENT);
 
         // Phone polls, decrypts and signs.
-        let (st, list) = call(&s.app, "GET", &req_path, Some(&tokens.phone), None).await;
+        let (st, list) = call(&s.app, "GET", &req_path, p, None).await;
         assert_eq!(st, StatusCode::OK);
         let list: PendingRequests = serde_json::from_value(list).unwrap();
         assert_eq!(list.requests.len(), 1);
-        let item = &list.requests[0];
-        let opened = open_request(&s.phone, &s.offer.agent_public, &s.offer.channel_id, &item.approval_id, &item.sealed).unwrap();
+        let opened = open_request(&s.day, &list.requests[0].approval_id, &list.requests[0].sealed).unwrap();
         assert_eq!(opened, req);
-        let d = sign_decision(&s.phone, &s.offer.agent_public, &opened, true, now + 1);
-        let sealed_d = seal_decision(&s.phone, &s.offer.agent_public, &s.offer.channel_id, &d).unwrap();
-        let body = serde_json::to_value(&sealed_d).unwrap();
-        assert_eq!(call(&s.app, "POST", &dec_path, Some(&tokens.phone), Some(body.clone())).await.0, StatusCode::CREATED);
-        // Only one decision per request.
-        assert_eq!(call(&s.app, "POST", &dec_path, Some(&tokens.phone), Some(body)).await.0, StatusCode::NOT_FOUND);
+        let answer = |yes| {
+            let d = sign_decision(&s.signer, &s.agent.agent_public, &opened, yes, now + 1);
+            Some(serde_json::to_value(seal_decision(&s.day, &d).unwrap()).unwrap())
+        };
+        let yes = answer(true);
+        assert_eq!(call(&s.app, "POST", &dec_path, p, yes.clone()).await.0, StatusCode::CREATED);
+        // The same message again is a retry; another answer is refused.
+        assert_eq!(call(&s.app, "POST", &dec_path, p, yes).await.0, StatusCode::CREATED);
+        assert_eq!(call(&s.app, "POST", &dec_path, p, answer(false)).await.0, StatusCode::CONFLICT);
 
-        // Agent reads it once, then it is gone.
-        let (st, got) = call(&s.app, "GET", &dec_path, Some(&tokens.agent), None).await;
-        assert_eq!(st, StatusCode::OK);
-        let got: Sealed = serde_json::from_value(got).unwrap();
-        let decision = open_decision(&s.agent, &s.pinned, &s.offer.channel_id, &req.approval_id, &got).unwrap();
-        assert!(verify_decision(&s.agent, &s.pinned, &req, &decision, now + 2).unwrap());
-        assert_eq!(call(&s.app, "GET", &dec_path, Some(&tokens.agent), None).await.0, StatusCode::NOT_FOUND);
-        let (_, list) = call(&s.app, "GET", &req_path, Some(&tokens.phone), None).await;
+        // A lost reply does not lose the approval: it can be read again.
+        for _ in 0..2 {
+            let (st, got) = call(&s.app, "GET", &dec_path, a, None).await;
+            assert_eq!(st, StatusCode::OK);
+            let d = open_decision(&s.day, &req.approval_id, &serde_json::from_value(got).unwrap()).unwrap();
+            assert!(verify_decision(&s.agent.agent_public, &s.agent.phone_signing, &req, &d, now + 2).unwrap());
+        }
+        let (_, list) = call(&s.app, "GET", &req_path, p, None).await;
         assert!(list["requests"].as_array().unwrap().is_empty());
+        // The agent clears it once used.
+        let cancel = format!("{req_path}/{}/cancel", req.approval_id);
+        assert_eq!(call(&s.app, "POST", &cancel, p, None).await.0, StatusCode::NOT_FOUND);
+        assert_eq!(call(&s.app, "POST", &cancel, a, None).await.0, StatusCode::NO_CONTENT);
+        assert_eq!(call(&s.app, "GET", &dec_path, a, None).await.0, StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn wake_notes_reach_only_the_agent_and_go_with_the_day() {
+        let s = paired_setup().await;
+        let (a, p) = (Some(&*s.day.agent_token), Some(&*s.day.phone_token));
+        let path = format!("/v1/channels/{}/wake", s.c);
+        assert_eq!(call(&s.app, "GET", &path, a, None).await.0, StatusCode::NO_CONTENT);
+        let target = Some(WakeTarget { platform: "apns".into(), token: "ab".repeat(32), sandbox: false });
+        let note = seal_wake(&s.day, &target).unwrap();
+        assert_eq!(call(&s.app, "POST", &path, a, Some(serde_json::to_value(&note).unwrap())).await.0, StatusCode::NOT_FOUND);
+        assert_eq!(call(&s.app, "POST", &path, p, Some(serde_json::to_value(&note).unwrap())).await.0, StatusCode::NO_CONTENT);
+        let (st, got) = call(&s.app, "GET", &path, a, None).await;
+        assert_eq!(st, StatusCode::OK);
+        assert_eq!(open_wake(&s.day, &serde_json::from_value(got).unwrap()).unwrap(), target);
+        let id = s.day.channel_id;
+        s.relay.inner.lock().await.channels.get_mut(&id).unwrap().created -= DAY_TTL;
+        s.relay.sweep().await;
+        assert!(!s.relay.inner.lock().await.channels.contains_key(&id));
+    }
+
+    #[tokio::test]
+    async fn a_flood_pays_more_and_cannot_lock_others_out() {
+        let relay = Relay::new(None);
+        let mut inner = relay.inner.lock().await;
+        assert_eq!(inner.work_bits(), REGISTER_POW_BITS);
+        inner.registrations = CALM_REGISTRATIONS;
+        assert_eq!(inner.work_bits(), REGISTER_POW_BITS + 1);
+        inner.registrations = CALM_REGISTRATIONS * 4;
+        assert_eq!(inner.work_bits(), REGISTER_POW_BITS + 3);
+        inner.registrations = u32::MAX;
+        assert_eq!(inner.work_bits(), MAX_POW_BITS);
+        // A new minute does not forget the flood; two quiet ones do.
+        inner.window_start -= Duration::from_secs(61);
+        assert_eq!(inner.work_bits(), MAX_POW_BITS);
+        inner.window_start -= Duration::from_secs(121);
+        assert_eq!(inner.work_bits(), REGISTER_POW_BITS);
+
+        // Full of empty mailboxes: the oldest one makes room, one in use stays.
+        let stored = StoredChannel {
+            agent_hash: [1; 32], phone_hash: [2; 32], paired: true, push: None, wake_note: None, revoked_at: None, revoke_proof: None,
+        };
+        for i in 0..MAX_CHANNELS as u128 {
+            inner.channels.insert(i.to_le_bytes(), Channel::new(stored.clone(), false));
+        }
+        let busy = 0u128.to_le_bytes();
+        inner.channels.get_mut(&busy).unwrap().carried = true;
+        assert!(inner.make_room());
+        assert_eq!(inner.channels.len(), MAX_CHANNELS - 1);
+        assert!(inner.channels.contains_key(&busy));
+        // Mailboxes kept alive with a note alone make room as well.
+        inner.channels.values_mut().for_each(|c| c.carried = true);
+        inner.channels.insert([255; 16], Channel::new(stored.clone(), false));
+        assert_eq!(inner.work_bits(), REGISTER_POW_BITS + 6, "a full relay asks for more work");
+        assert!(inner.make_room() && inner.channels.len() == MAX_CHANNELS - 1);
+        inner.channels.insert([254; 16], Channel::new(stored.clone(), false));
+        inner.channels.values_mut().for_each(|c| c.carried = true);
+        assert!(inner.make_room() && inner.channels.len() == MAX_CHANNELS - 1);
+        inner.channels.clear();
+        drop(inner);
+
+        // A client that did too little work is told how much is needed.
+        let app = relay.clone().router();
+        relay.inner.lock().await.registrations = CALM_REGISTRATIONS;
+        let day = DayChain::new(1, [3; 32]).day(1).unwrap();
+        let mut reg = registration(&day.channel_id, &day.agent_token, &day.phone_token, true);
+        let mut pow = solve_pow(&day.channel_id, REGISTER_POW_BITS);
+        while pow_ok(&day.channel_id, pow, REGISTER_POW_BITS + 1) {
+            pow = solve_pow(&day.channel_id, REGISTER_POW_BITS);
+        }
+        reg["pow"] = pow.into();
+        let (st, body) = call(&app, "POST", "/v1/channels", None, Some(reg.clone())).await;
+        assert_eq!((st, body["pow_bits"].as_u64()), (StatusCode::FORBIDDEN, Some(REGISTER_POW_BITS as u64 + 1)));
+        reg["pow"] = solve_pow(&day.channel_id, REGISTER_POW_BITS + 1).into();
+        assert_eq!(call(&app, "POST", "/v1/channels", None, Some(reg)).await.0, StatusCode::CREATED);
+    }
+
+    #[tokio::test]
+    async fn released_v1_clients_can_still_pair() {
+        let app = Relay::new(None).router();
+        let (c, a, p) = ([5u8; 16], [6u8; 32], [7u8; 32]);
+        call(&app, "POST", "/v1/channels", None, Some(registration(&c, &a, &p, false))).await;
+        let path = format!("/v1/channels/{}/pair", b64(&c));
+        let blob = serde_json::json!({"phone_x25519": "x", "phone_ed25519": "y", "mac": "z"});
+        assert_eq!(call(&app, "GET", &path, Some(&a), None).await.0, StatusCode::NO_CONTENT);
+        assert_eq!(call(&app, "POST", &path, Some(&p), Some(blob.clone())).await.0, StatusCode::CREATED);
+        assert_eq!(call(&app, "POST", &path, Some(&p), Some(blob.clone())).await.0, StatusCode::CONFLICT);
+        assert_eq!(call(&app, "GET", &path, Some(&a), None).await, (StatusCode::OK, blob));
+        assert_eq!(call(&app, "POST", &format!("/v1/channels/{}/revoke", b64(&c)), Some(&a), None).await.0, StatusCode::NO_CONTENT);
     }
 
     #[tokio::test]
     async fn wrong_tokens_and_bad_input_are_rejected() {
         let s = paired_setup().await;
-        let tokens = s.offer.tokens();
+        let day = &s.day;
         let req_path = format!("/v1/channels/{}/requests", s.c);
         assert_eq!(call(&s.app, "GET", &req_path, None, None).await.0, StatusCode::NOT_FOUND);
         assert_eq!(call(&s.app, "GET", &req_path, Some(&[1u8; 32]), None).await.0, StatusCode::NOT_FOUND);
-        assert_eq!(call(&s.app, "GET", &req_path, Some(&tokens.agent), None).await.0, StatusCode::NOT_FOUND);
+        assert_eq!(call(&s.app, "GET", &req_path, Some(&day.agent_token), None).await.0, StatusCode::NOT_FOUND);
 
         let now = now_unix();
         let sealed = Sealed { nonce: b64(&[0u8; 24]), ciphertext: "A".repeat(10) };
         let too_long = serde_json::json!({"approval_id": new_approval_id(), "expires_at": now + MAX_REQUEST_TTL_SECS + 5, "sealed": sealed});
-        assert_eq!(call(&s.app, "POST", &req_path, Some(&tokens.agent), Some(too_long)).await.0, StatusCode::BAD_REQUEST);
+        assert_eq!(call(&s.app, "POST", &req_path, Some(&day.agent_token), Some(too_long)).await.0, StatusCode::BAD_REQUEST);
         let big = Sealed { nonce: b64(&[0u8; 24]), ciphertext: "A".repeat(MAX_BLOB_CHARS + 1) };
         let big = serde_json::json!({"approval_id": new_approval_id(), "expires_at": now + 60, "sealed": big});
-        assert_eq!(call(&s.app, "POST", &req_path, Some(&tokens.agent), Some(big)).await.0, StatusCode::BAD_REQUEST);
+        assert_eq!(call(&s.app, "POST", &req_path, Some(&day.agent_token), Some(big)).await.0, StatusCode::BAD_REQUEST);
 
-        for _ in 0..MAX_OPEN_REQUESTS {
+        // A crowded relay still takes a first request, and only a first one.
+        s.relay.inner.lock().await.messages = MAX_ALL_MESSAGES;
+        for expected in [StatusCode::CREATED, StatusCode::TOO_MANY_REQUESTS] {
+            let one = serde_json::json!({"approval_id": new_approval_id(), "expires_at": now + 60, "sealed": sealed});
+            assert_eq!(call(&s.app, "POST", &req_path, Some(&day.agent_token), Some(one)).await.0, expected);
+        }
+        s.relay.sweep().await;
+
+        for _ in 1..MAX_OPEN_REQUESTS {
             let ok = serde_json::json!({"approval_id": new_approval_id(), "expires_at": now + 60, "sealed": sealed});
-            assert_eq!(call(&s.app, "POST", &req_path, Some(&tokens.agent), Some(ok)).await.0, StatusCode::CREATED);
+            assert_eq!(call(&s.app, "POST", &req_path, Some(&day.agent_token), Some(ok)).await.0, StatusCode::CREATED);
         }
         let ok = serde_json::json!({"approval_id": new_approval_id(), "expires_at": now + 60, "sealed": sealed});
-        assert_eq!(call(&s.app, "POST", &req_path, Some(&tokens.agent), Some(ok)).await.0, StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(call(&s.app, "POST", &req_path, Some(&day.agent_token), Some(ok)).await.0, StatusCode::TOO_MANY_REQUESTS);
 
-        // Either side can unpair; afterwards both sides are told so (410).
-        assert_eq!(call(&s.app, "POST", &format!("/v1/channels/{}/revoke", s.c), Some(&tokens.phone), None).await.0, StatusCode::NO_CONTENT);
-        assert_eq!(call(&s.app, "GET", &req_path, Some(&tokens.phone), None).await.0, StatusCode::GONE);
+        // Either side can unpair; afterwards both sides are told so (410), with
+        // the proof the unpairing side left.
+        let proof = seal_unpair(day, Side::Agent).unwrap();
+        let bye = serde_json::json!({ "proof": proof });
+        assert_eq!(call(&s.app, "POST", &format!("/v1/channels/{}/revoke", s.c), Some(&day.agent_token), Some(bye)).await.0, StatusCode::NO_CONTENT);
+        let (st, body) = call(&s.app, "GET", &req_path, Some(&day.phone_token), None).await;
+        assert_eq!(st, StatusCode::GONE);
+        assert!(verify_unpair(day, Side::Agent, &serde_json::from_value::<Revoked>(body).unwrap().proof.unwrap()));
         let ok = serde_json::json!({"approval_id": new_approval_id(), "expires_at": now + 60, "sealed": sealed});
-        assert_eq!(call(&s.app, "POST", &req_path, Some(&tokens.agent), Some(ok)).await.0, StatusCode::GONE);
+        assert_eq!(call(&s.app, "POST", &req_path, Some(&day.agent_token), Some(ok)).await.0, StatusCode::GONE);
     }
 
     #[tokio::test]
@@ -689,38 +1062,23 @@ mod tests {
         );
         let apns = push::Apns::new(&pem, "KEYID12345", "TEAMID1234", "dev.atmospherelabs.zipher", Some(mock_url)).unwrap();
 
-        let relay = Relay::new(None).with_apns(apns);
-        let app = relay.clone().router();
-        let agent = AgentSecret::generate();
-        let offer = PairingOffer::new("https://relay.example", "agent", &agent).unwrap();
-        let t = offer.tokens();
-        let c = b64(&offer.channel_id);
-        let reg = serde_json::json!({"channel_id": c, "agent_token_hash": b64(&token_hash(&t.agent)), "phone_token_hash": b64(&token_hash(&t.phone))});
-        call(&app, "POST", "/v1/channels", None, Some(reg)).await;
-        let phone = PhoneKeys::generate();
-        call(&app, "POST", &format!("/v1/channels/{c}/pair"), Some(&t.phone), Some(serde_json::to_value(make_pair_response(&offer, &phone)).unwrap())).await;
-        let (_, blob) = call(&app, "GET", &format!("/v1/channels/{c}/pair"), Some(&t.agent), None).await;
-        let pinned = verify_pair_response(&offer, &serde_json::from_value(blob).unwrap()).unwrap();
+        let s = paired_setup_on(Relay::new(None).with_apns(apns)).await;
+        let (relay, app, c, day) = (s.relay.clone(), s.app.clone(), s.c.clone(), &s.day);
 
         let push_path = format!("/v1/channels/{c}/push");
         let token = "a".repeat(64);
         let target = serde_json::json!({"platform": "apns", "token": token, "sandbox": true});
-        assert_eq!(call(&app, "POST", &push_path, Some(&t.agent), Some(target.clone())).await.0, StatusCode::NOT_FOUND);
-        assert_eq!(call(&app, "POST", &push_path, Some(&t.phone), Some(serde_json::json!({"platform": "apns", "token": "zz"}))).await.0, StatusCode::BAD_REQUEST);
-        assert_eq!(call(&app, "POST", &push_path, Some(&t.phone), Some(target)).await.0, StatusCode::NO_CONTENT);
+        assert_eq!(call(&app, "POST", &push_path, Some(&day.agent_token), Some(target.clone())).await.0, StatusCode::NOT_FOUND);
+        assert_eq!(call(&app, "POST", &push_path, Some(&day.phone_token), Some(serde_json::json!({"platform": "apns", "token": "zz"}))).await.0, StatusCode::BAD_REQUEST);
 
         let send = |amount: u64| {
-            let now = now_unix();
-            let req = ApprovalRequest {
-                approval_id: new_approval_id(), network: "main".into(), address: "u1secretaddress".into(),
-                amount, fee: 10_000, memo: Some("secret memo".into()), context_id: None,
-                tool: "propose_send".into(), created_at: now, expires_at: now + 300,
-            };
-            let sealed = seal_request(&agent, &pinned, &offer.channel_id, &req).unwrap();
-            serde_json::to_value(PostRequest { approval_id: req.approval_id.clone(), expires_at: req.expires_at, sealed }).unwrap()
+            let mut req = request_for(now_unix());
+            (req.amount, req.address, req.memo) = (amount, "u1secretaddress".into(), Some("secret memo".into()));
+            let sealed = seal_request(day, &req).unwrap();
+            serde_json::json!({"approval_id": req.approval_id, "expires_at": req.expires_at, "sealed": sealed, "wake": target})
         };
         let req_path = format!("/v1/channels/{c}/requests");
-        call(&app, "POST", &req_path, Some(&t.agent), Some(send(123_456_789))).await;
+        call(&app, "POST", &req_path, Some(&day.agent_token), Some(send(123_456_789))).await;
         for _ in 0..50 {
             if !seen.0.lock().unwrap().is_empty() { break }
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
@@ -743,16 +1101,24 @@ mod tests {
             UnparsedPublicKey::new(&ECDSA_P256_SHA256_FIXED, &public).verify(input.as_bytes(), &sig).unwrap();
         }
 
+        // The target came with the request and was not kept, and the phone never
+        // sees it either.
+        assert!(relay.inner.lock().await.channels.values().all(|ch| ch.stored.push.is_none()));
+        let (_, list) = call(&app, "GET", &req_path, Some(&day.phone_token), None).await;
+        assert!(!list.to_string().contains(&token));
+
         // A burst of requests wakes the phone once.
-        call(&app, "POST", &req_path, Some(&t.agent), Some(send(2))).await;
+        call(&app, "POST", &req_path, Some(&day.agent_token), Some(send(2))).await;
         tokio::time::sleep(std::time::Duration::from_millis(200)).await;
         assert_eq!(seen.0.lock().unwrap().len(), 1);
 
-        // After the interval, the next push gets 410 Gone: the relay forgets the token.
+        // v1 stored the target. After the interval the next push gets 410 Gone
+        // and the relay forgets it.
+        assert_eq!(call(&app, "POST", &push_path, Some(&day.phone_token), Some(target.clone())).await.0, StatusCode::NO_CONTENT);
         for ch in relay.inner.lock().await.channels.values_mut() {
             ch.last_push = None;
         }
-        call(&app, "POST", &req_path, Some(&t.agent), Some(send(1))).await;
+        call(&app, "POST", &req_path, Some(&day.agent_token), Some(send(1))).await;
         for _ in 0..50 {
             let gone = relay.inner.lock().await.channels.values().all(|ch| ch.stored.push.is_none());
             if gone { break }
@@ -765,7 +1131,7 @@ mod tests {
     async fn registrations_cost_work_and_unused_ones_expire() {
         let relay = Relay::new(None);
         let app = relay.clone().router();
-        let day = epoch_channel(&[3u8; 32], 20_416);
+        let day = DayChain::new(20_416, [3u8; 32]).day(20_416).unwrap();
         let c = b64(&day.channel_id);
         let mut reg = serde_json::json!({
             "channel_id": c,
@@ -788,19 +1154,18 @@ mod tests {
 
         // Requests must live long enough to be seen.
         let s = paired_setup().await;
-        let tokens = s.offer.tokens();
+        let day = &s.day;
         let now = now_unix();
         let sealed = Sealed { nonce: b64(&[0u8; 24]), ciphertext: "A".repeat(10) };
         let post = serde_json::json!({"approval_id": new_approval_id(), "expires_at": now + 5, "sealed": sealed});
         let path = format!("/v1/channels/{}/requests", s.c);
-        assert_eq!(call(&s.app, "POST", &path, Some(&tokens.agent), Some(post)).await.0, StatusCode::BAD_REQUEST);
+        assert_eq!(call(&s.app, "POST", &path, Some(&day.agent_token), Some(post)).await.0, StatusCode::BAD_REQUEST);
     }
 
     #[tokio::test]
     async fn rotated_day_mailboxes_work_without_a_pairing_step() {
         let app = Relay::new(None).router();
-        let root = [7u8; 32];
-        let day = epoch_channel(&root, 20_416);
+        let day = DayChain::new(20_416, [7u8; 32]).day(20_416).unwrap();
         let c = b64(&day.channel_id);
         let reg = serde_json::json!({
             "channel_id": c,
@@ -825,27 +1190,27 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("zipher-relay-test-{}", new_approval_id()));
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("channels.json");
-        let relay = Relay::new(Some(file.clone()));
-        let app = relay.clone().router();
-        let agent = AgentSecret::generate();
-        let offer = PairingOffer::new("https://relay.example", "agent", &agent).unwrap();
-        let t = offer.tokens();
-        let c = b64(&offer.channel_id);
-        let reg = serde_json::json!({"channel_id": c, "agent_token_hash": b64(&token_hash(&t.agent)), "phone_token_hash": b64(&token_hash(&t.phone))});
-        call(&app, "POST", "/v1/channels", None, Some(reg)).await;
-        let resp = make_pair_response(&offer, &PhoneKeys::generate());
-        call(&app, "POST", &format!("/v1/channels/{c}/pair"), Some(&t.phone), Some(serde_json::to_value(&resp).unwrap())).await;
-        call(&app, "GET", &format!("/v1/channels/{c}/pair"), Some(&t.agent), None).await;
-
+        let s = paired_setup_on(Relay::new(Some(file.clone()))).await;
+        s.relay.flush().await.unwrap();
         let saved = std::fs::read_to_string(&file).unwrap();
-        assert!(!saved.contains(&b64(t.agent.as_ref())) && !saved.contains(&b64(t.phone.as_ref())));
+        assert!(!saved.contains(&b64(s.day.agent_token.as_ref())) && !saved.contains(&b64(s.day.phone_token.as_ref())));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+        }
 
         let restarted = Relay::new(Some(file));
-        assert_eq!(restarted.load().await.unwrap(), 1);
+        assert_eq!(restarted.load().await.unwrap(), 1, "today's mailbox, not the finished pairing");
         let app2 = restarted.router();
-        let (st, list) = call(&app2, "GET", &format!("/v1/channels/{c}/requests"), Some(&t.phone), None).await;
+        let (st, list) = call(&app2, "GET", &format!("/v1/channels/{}/requests", s.c), Some(&s.day.phone_token), None).await;
         assert_eq!(st, StatusCode::OK);
         assert!(list["requests"].as_array().unwrap().is_empty());
+        // A failed save is reported and tried again.
+        let broken = Relay::new(Some(dir.join("missing").join("channels.json")));
+        broken.inner.lock().await.dirty = true;
+        assert!(broken.flush().await.is_err());
+        assert!(broken.inner.lock().await.dirty);
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

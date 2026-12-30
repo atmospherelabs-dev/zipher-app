@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter_rust_bridge/flutter_rust_bridge.dart'
@@ -20,7 +19,6 @@ import 'network_privacy.dart';
 import 'wallet_birthdays.dart';
 import 'wallet_registry.dart';
 import 'secure_key_store.dart';
-import 'frost_service.dart';
 import 'market_venue.dart' show polymarketGammaMarketPassesQuality;
 
 final _log = createLogger();
@@ -124,7 +122,6 @@ class WalletService {
     if (_initialized) return;
     // Keychain/registry failures must occur before initializing the native
     // singleton, so startup can safely retry without double initialization.
-    await FrostService.instance.resumeExplicitDeletions();
     await _ensureSaplingParams();
     await RustLib.init();
     _initialized = true;
@@ -348,78 +345,6 @@ class WalletService {
     if (!useNewEngine) await rust_wallet.startSaveTask();
   }
 
-  Future<String> importFrostUfvkWallet(
-      String name, String ufvk, int birthday) async {
-    await restoreWalletFromUfvk(name, ufvk, birthday);
-    final id = _activeWalletId;
-    if (id == null)
-      throw Exception('FROST wallet import did not set active wallet');
-    return _networkSeedKey(id);
-  }
-
-  /// Create a real Orchard-only FROST wallet locally and import its UFVK as a
-  /// watch-only account. The phone stores only participant #1's FROST share;
-  /// spending requires at least one co-signer share through the approval flow.
-  Future<FrostRelayWalletResult> createFrostWallet(
-      String name, int birthday) async {
-    _checkBusy();
-    await _prepareWalletPrivacy();
-    final registry = WalletRegistry.instance;
-    final profile = await registry.create(name, watchOnly: true);
-    final dir = await walletDir(walletId: profile.id);
-    final dkg = await FrostService.instance.createLocal2Of3View(
-      chainType: _chainType,
-    );
-
-    if (useNewEngine) {
-      final dbKey = await _getDbCipherKey();
-      await rust_engine.engineRestoreFromUfvk(
-        dataDir: dir,
-        serverUrl: serverUrl,
-        chainType: _chainType,
-        ufvk: dkg.view.ufvk,
-        birthday: birthday,
-        dbCipherKey: dbKey,
-      );
-    } else {
-      await rust_wallet.restoreFromUfvk(
-        dataDir: dir,
-        serverUrl: serverUrl,
-        chainType: _chainType,
-        ufvk: dkg.view.ufvk,
-        birthday: birthday,
-      );
-    }
-
-    _walletOpen = true;
-    _activeWalletId = profile.id;
-    await registry.setActive(profile.id);
-    await _applyFileProtection(dir);
-
-    final key = _networkSeedKey(profile.id);
-    await FrostService.instance.storeWalletShare(
-      walletId: key,
-      keyPackage: dkg.participant1.keyPackage,
-      metadata: FrostWalletMetadata(
-        walletId: key,
-        label: name,
-        relay: FrostService.defaultRelay,
-        threshold: 2,
-        participants: 3,
-        participantId: dkg.participant1.participantId,
-        publicKeyPackage: dkg.participant1.publicKeyPackage,
-        groupPublicKeyHex: dkg.participant1.groupPublicKeyHex,
-        participantLabels: const ['This device', 'Co-signer 2', 'Backup'],
-      ),
-    );
-    if (!useNewEngine) await rust_wallet.startSaveTask();
-    return FrostRelayWalletResult(
-      address: dkg.view.address,
-      walletId: key,
-      backupKeyPackage: dkg.participant3.keyPackage,
-    );
-  }
-
   /// Open an existing wallet by profile ID.
   Future<void> openWalletById(String walletId) async {
     _checkBusy();
@@ -561,11 +486,6 @@ class WalletService {
       if (_activeWalletId == walletId && _walletOpen) {
         await closeWallet();
       }
-
-      // Delete signing material before removing the registry entry, so a failed
-      // keychain deletion remains visible and retryable.
-      await FrostService.instance.queueWalletDeletion(walletId);
-      await FrostService.instance.resumeExplicitDeletions();
 
       // Remove wallet files
       final mainDir = await walletDir(walletId: walletId, testnet: false);
@@ -1247,11 +1167,6 @@ class WalletService {
     }
     _confirmingSend = true;
     try {
-      if (await isActiveFrostWallet()) {
-        throw Exception(
-          'This is a shared wallet. Use the FROST approval flow so co-signers can review and approve the transaction.',
-        );
-      }
       final seed = await _getSeedForSend();
       if (signingWalletId != _activeWalletId || signingTestnet != isTestnet) {
         throw StateError('Wallet changed before signing. Review again.');
@@ -1298,32 +1213,6 @@ class WalletService {
         rust_engine.engineIronwoodSdkCommit(seedPhrase: await _paymentSeed()));
   }
 
-  Future<bool> isActiveFrostWallet() async {
-    final id = _activeWalletId;
-    if (id == null) return false;
-    final key = _networkSeedKey(id);
-    return FrostService.instance.loadMetadata(key).then((m) => m != null);
-  }
-
-  String activeFrostWalletKey() {
-    final id = _activeWalletId;
-    if (id == null) throw Exception('No active wallet');
-    return _networkSeedKey(id);
-  }
-
-  /// Converts the pending send proposal into a proved PCZT and returns the
-  /// FROST signing request. This path does not read seed material.
-  Future<FrostPcztSigningBundle> prepareFrostSendForApproval() async {
-    if (!await isActiveFrostWallet()) {
-      throw Exception('Active wallet is not a FROST shared wallet');
-    }
-    return FrostService.instance.createPcztSigningRequest();
-  }
-
-  Future<String> storeFrostSignedPczt(Uint8List signedPczt) {
-    return FrostService.instance.storeSignedPczt(signedPczt);
-  }
-
   /// Reserve the payment path before any asynchronous key access. Direct send
   /// and shielding must invalidate chat reviews just like a replacement proposal.
   Future<T> _exclusivePayment<T>(Future<T> Function() action) async {
@@ -1342,9 +1231,6 @@ class WalletService {
     final walletId = _activeWalletId;
     final network = isTestnet;
     final generation = _walletGeneration;
-    if (await isActiveFrostWallet()) {
-      throw StateError('Shared wallets require the FROST approval flow.');
-    }
     final seed = await _getSeedForSend();
     if (_activeWalletId != walletId ||
         network != isTestnet ||
@@ -1395,15 +1281,6 @@ class WalletService {
       }
       return rust_wallet.shieldFunds();
     });
-  }
-
-  /// Converts the pending transparent -> shielded flow into a proved PCZT for
-  /// threshold approval. This path does not read seed material.
-  Future<FrostPcztSigningBundle> prepareFrostShieldForApproval() async {
-    if (!await isActiveFrostWallet()) {
-      throw Exception('Active wallet is not a FROST shared wallet');
-    }
-    return FrostService.instance.createShieldPcztSigningRequest();
   }
 
   Future<String> _getSeedForSend() async {

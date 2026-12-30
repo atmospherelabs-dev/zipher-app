@@ -32,7 +32,7 @@ zcash_client_backend = { workspace = true, features = ["lightwalletd-tonic", "li
 pczt = { workspace = true }
 zcash_client_sqlite = { workspace = true, features = ["orchard", "transparent-inputs", "serde"] }
 zcash_pool_migration = { workspace = true, features = ["wallet"] }
-zcash_keys = { workspace = true, features = ["orchard", "sapling", "unstable-frost"] }
+zcash_keys = { workspace = true, features = ["orchard", "sapling"] }
 zcash_primitives = { workspace = true, features = ["non-standard-fees"] }
 zip321 = { workspace = true }
 zcash_proofs = { workspace = true, features = ["local-prover"] }
@@ -51,11 +51,6 @@ rustls = { version = "0.23.46", features = ["ring"] }
 reqwest = { version = "0.13", features = ["json"] }
 time = { version = "0.3.54", features = ["parsing"] }
 reddsa = { workspace = true, features = ["serde"] }
-reddsa_frost = { package = "zakura-reddsa-frost", version = "=7.0.0" }
-frost-rerandomized = "3.0"
-frost-core = { version = "3.0", features = ["serde"] }
-xeddsa = "1.0.2"
-snow = "0.9.6"
 uuid = "1"
 zipher-hitl-protocol = { path = "../hitl-protocol" }
 hyper = "1"

@@ -1,34 +1,35 @@
 //! Mobile HITL (human-in-the-loop) approvals over the blind relay.
 //!
-//! Protocol v1, see `docs/hitl-relay-protocol.md`.
+//! Protocol v2, see `docs/hitl-relay-protocol.md`.
 //! - The relay carries only fixed-size ciphertexts.
-//! - After pairing, both sides use a new mailbox (channel and tokens) every
-//!   UTC day, derived from a root only they know, and reach the relay over Tor
-//!   by default, so the relay cannot link days or learn network addresses.
+//! - Mailbox, tokens and encryption keys change every UTC day and old ones are
+//!   erased. Each mailbox is reached over its own Tor circuits by default, so
+//!   the relay cannot link days or learn network addresses.
 //! - An agent signs a send only after it has verified the paired phone's
 //!   Ed25519 signature over the proposal hash it computed itself.
 //!
-//! Agent state lives in `<data_dir>/hitl.json` with mode 0600. It holds the
-//! agent's X25519 secret and the rotation root, which can read and post
-//! requests but cannot approve anything: that needs the phone's signing key.
+//! Agent state lives in `<data_dir>/hitl.json` with mode 0600. It can read and
+//! post requests but cannot approve anything: that needs the phone's signing
+//! key. State that cannot be read is an error, never "no phone is paired".
 
 use anyhow::{anyhow, bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
-use zeroize::Zeroizing;
-use zipher_hitl_protocol::{self as proto, b64, epoch_of, unb64, wire};
+use zeroize::{Zeroize, Zeroizing};
+use zipher_hitl_protocol::{self as proto, b64, epoch_of, unb64, wire, DayChain, DayKeys, Side};
 
 use crate::hitl_net::{Net, Reply};
 
-pub use proto::ApprovalRequest;
+pub use proto::{is_public_address, ApprovalRequest, Purchase};
 
 pub const DEFAULT_RELAY_URL: &str = "https://relay.atmospherelabs.dev";
 /// How long the phone has to approve a send.
 pub const APPROVAL_TTL_SECS: u64 = 300;
 /// How long a pairing code stays valid (the relay drops it after 10 minutes).
 pub const PAIRING_TTL_SECS: u64 = 600;
-/// Unpairing revokes, and push covers, this many upcoming daily mailboxes.
+/// Unpairing closes this many upcoming daily mailboxes, so the other side
+/// finds out whenever it next looks.
 const DAYS_AHEAD: u64 = 7;
 
 fn now_unix() -> u64 {
@@ -38,58 +39,164 @@ fn now_unix() -> u64 {
         .unwrap_or(0)
 }
 
-fn channel_url(relay: &str, day: &proto::EpochChannel, rest: &str) -> String {
-    format!("{relay}/v1/channels/{}{rest}", b64(&day.channel_id))
+/// How to reach a relay. Tor keeps its state under `state_dir`.
+struct Route<'a> {
+    relay_url: &'a str,
+    tor: bool,
+    state_dir: &'a Path,
 }
 
-/// Make sure a day's mailbox exists. Either side may create it; whoever
-/// comes second gets 409, which is fine.
-async fn ensure_day(net: &Net, relay: &str, day: &proto::EpochChannel) -> Result<()> {
-    let body = serde_json::to_vec(&wire::RegisterChannel {
-        channel_id: b64(&day.channel_id),
-        agent_token_hash: b64(&proto::token_hash(&day.agent_token)),
-        phone_token_hash: b64(&proto::token_hash(&day.phone_token)),
-        rotated: true,
-        pow: registration_work(day.channel_id).await?,
-    })?;
-    let r = net.post(&format!("{relay}/v1/channels"), None, Some(body)).await?;
-    match r.status {
-        201 | 409 => Ok(()),
-        s => bail!("Relay refused the mailbox ({s})"),
+/// One day's mailbox, seen from one side.
+struct Mailbox<'a> {
+    relay_url: &'a str,
+    day: DayKeys,
+    side: Side,
+    net: Net,
+}
+
+impl<'a> Route<'a> {
+    async fn open(&self, day: DayKeys, side: Side) -> Result<Mailbox<'a>> {
+        let net = Net::for_mailbox(self.relay_url, self.tor, self.state_dir, &day.channel_id).await?;
+        Ok(Mailbox { relay_url: self.relay_url, day, side, net })
     }
 }
 
-/// The relay asks for a little work per mailbox so nobody can fill it.
-async fn registration_work(channel_id: proto::ChannelId) -> Result<u64> {
-    tokio::task::spawn_blocking(move || proto::solve_pow(&channel_id, proto::REGISTER_POW_BITS))
-        .await
-        .context("proof of work")
+impl Mailbox<'_> {
+    fn url(&self, rest: &str) -> String {
+        format!("{}/v1/channels/{}{rest}", self.relay_url, b64(&self.day.channel_id))
+    }
+
+    fn token(&self) -> &[u8; 32] {
+        match self.side {
+            Side::Agent => &self.day.agent_token,
+            Side::Phone => &self.day.phone_token,
+        }
+    }
+
+    /// Make sure this day's mailbox exists. Either side may create it.
+    async fn create(&self) -> Result<()> {
+        register(&self.net, self.relay_url, &self.day.channel_id, &self.day.agent_token, &self.day.phone_token, true).await
+    }
+
+    async fn get(&self, rest: &str) -> Result<Reply> {
+        self.net.get(&self.url(rest), Some(self.token())).await
+    }
+
+    /// Post, creating the mailbox if nobody has used it today. Safe to repeat.
+    async fn post(&self, rest: &str, body: Vec<u8>) -> Result<Reply> {
+        let url = self.url(rest);
+        let r = self.net.post_again(&url, self.token(), body.clone()).await?;
+        if r.status != 404 {
+            return Ok(r);
+        }
+        self.create().await?;
+        self.net.post_again(&url, self.token(), body).await
+    }
+
+    async fn revoke(&self) -> Result<()> {
+        let proof = Some(proto::seal_unpair(&self.day, self.side)?);
+        self.post("/revoke", serde_json::to_vec(&wire::Revoked { proof })?).await?;
+        Ok(())
+    }
+
+    fn peer_left(&self, reply: &Reply) -> bool {
+        let peer = if self.side == Side::Agent { Side::Phone } else { Side::Agent };
+        let proof = reply.json::<wire::Revoked>().ok().and_then(|r| r.proof);
+        proof.is_some_and(|p| proto::verify_unpair(&self.day, peer, &p))
+    }
+
+    /// The relay says the mailbox was closed. Whether the other side did it is
+    /// proven by the note it left, not by the relay's word.
+    fn closed(&self, reply: &Reply) -> anyhow::Error {
+        match (self.side, self.peer_left(reply)) {
+            (Side::Agent, true) => anyhow!(PHONE_LEFT),
+            (Side::Phone, true) => anyhow!(UNPAIRED),
+            _ => anyhow!("The relay closed this connection without proof that the other side unpaired. Pair again if this keeps happening."),
+        }
+    }
+}
+
+/// The phone app looks for this exact text to clear its pairing.
+const UNPAIRED: &str = "This agent was unpaired.";
+const PHONE_LEFT: &str = "The phone unpaired this agent. Run `zipher pair` to pair again, or `zipher unpair` to go without a phone.";
+
+/// Create a mailbox, doing as much work as the relay asks for.
+async fn register(
+    net: &Net,
+    relay: &str,
+    channel_id: &proto::ChannelId,
+    agent_token: &[u8; 32],
+    phone_token: &[u8; 32],
+    daily: bool,
+) -> Result<()> {
+    let mut bits = proto::REGISTER_POW_BITS;
+    for _ in 0..4 {
+        let id = *channel_id;
+        let pow = tokio::task::spawn_blocking(move || proto::solve_pow(&id, bits)).await.context("proof of work")?;
+        let body = serde_json::to_vec(&wire::RegisterChannel {
+            channel_id: b64(channel_id),
+            agent_token_hash: b64(&proto::token_hash(agent_token)),
+            phone_token_hash: b64(&proto::token_hash(phone_token)),
+            rotated: daily,
+            pow,
+        })?;
+        let r = net.post(&format!("{relay}/v1/channels"), None, Some(body)).await?;
+        match r.status {
+            201 => return Ok(()),
+            409 if daily => return Ok(()),
+            403 => match r.json::<wire::WorkNeeded>() {
+                Ok(w) if w.pow_bits > bits && w.pow_bits <= proto::MAX_POW_BITS => bits = w.pow_bits,
+                _ => bail!("Relay refused the mailbox (403)"),
+            },
+            429 => bail!("The relay is busy. Try again in a few minutes."),
+            s => bail!("Relay refused the mailbox ({s})"),
+        }
+    }
+    bail!("The relay is busy. Try again in a few minutes.")
+}
+
+/// Close today's and the coming week's mailboxes with proof of who did it.
+async fn revoke_days(route: &Route<'_>, chain: &DayChain, side: Side) -> Result<()> {
+    let today = epoch_of(now_unix());
+    let days = (today..=today + DAYS_AHEAD).map(|e| async move { route.open(chain.day(e)?, side).await?.revoke().await });
+    futures_util::future::join_all(days).await.into_iter().collect()
 }
 
 // ---------------------------------------------------------------------------
 // Agent state
 // ---------------------------------------------------------------------------
 
+const STATE_VERSION: u32 = 2;
+
 #[derive(Clone, Serialize, Deserialize)]
 struct Pairing {
     relay_url: String,
-    root: String,
-    agent_secret: String,
-    phone_x25519: String,
-    phone_ed25519: String,
     agent_name: String,
+    agent_public: String,
+    phone_signing: String,
+    /// The first day `chain_key` opens; see [`DayChain`].
+    epoch: u64,
+    chain_key: String,
     paired_at: u64,
-    #[serde(default = "default_true")]
     tor: bool,
-}
-
-fn default_true() -> bool {
-    true
-}
-
-#[derive(Clone, Default, Serialize, Deserialize)]
-struct AgentState {
+    /// Where the phone asked to be woken, if it did.
     #[serde(default)]
+    wake: Option<wire::WakeTarget>,
+    /// The phone unpaired, with proof. Kept until the operator pairs or unpairs,
+    /// so payments stay blocked instead of falling back to needing no phone.
+    #[serde(default)]
+    closed: bool,
+}
+
+impl Drop for Pairing {
+    fn drop(&mut self) {
+        self.chain_key.zeroize();
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+struct AgentState {
+    version: u32,
     pairing: Option<Pairing>,
 }
 
@@ -97,64 +204,126 @@ fn state_path(data_dir: &str) -> PathBuf {
     PathBuf::from(data_dir).join("hitl.json")
 }
 
-fn load_state(data_dir: &str) -> Result<AgentState> {
-    match std::fs::read(state_path(data_dir)) {
-        // Older formats have no rotation root and parse as "not paired", so
-        // users simply pair again.
-        Ok(bytes) => Ok(serde_json::from_slice(&bytes).unwrap_or_default()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(AgentState::default()),
-        Err(e) => Err(e).context("read hitl.json"),
+const PAIR_AGAIN: &str = "Run `zipher pair` in a terminal to pair your phone again, or `zipher unpair` to go without one.";
+
+fn load_state(data_dir: &str) -> Result<Option<Pairing>> {
+    let bytes = match std::fs::read(state_path(data_dir)) {
+        Ok(bytes) => Zeroizing::new(bytes),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e).context("read hitl.json"),
+    };
+    let damaged = || anyhow!("The phone pairing file (hitl.json) is damaged. {PAIR_AGAIN}");
+    let value: serde_json::Value = serde_json::from_slice(&bytes).map_err(|_| damaged())?;
+    match value.get("version").and_then(|v| v.as_u64()) {
+        Some(v) if v == STATE_VERSION as u64 => {
+            Ok(serde_json::from_value::<AgentState>(value).map_err(|_| damaged())?.pairing)
+        }
+        Some(_) => bail!("The phone pairing was made by a newer version of Zipher. Update it, or pair again."),
+        // Version 1 had no number.
+        None if value.is_object() && value.get("pairing").is_none_or(|p| p.is_null()) => Ok(None),
+        None => bail!("Phone approvals were upgraded and the earlier pairing no longer works. {PAIR_AGAIN}"),
     }
 }
 
-fn save_state(data_dir: &str, state: &AgentState) -> Result<()> {
-    let path = state_path(data_dir);
-    let tmp = path.with_extension("json.tmp");
-    let json = Zeroizing::new(serde_json::to_vec_pretty(state)?);
+fn save_state(data_dir: &str, pairing: Option<Pairing>) -> Result<()> {
+    let json = Zeroizing::new(serde_json::to_vec_pretty(&AgentState { version: STATE_VERSION, pairing })?);
+    crate::private_file::replace(&state_path(data_dir), &json).context("write hitl.json")
+}
+
+/// Held while state is read and written, so two agents on the same wallet
+/// cannot undo each other's changes.
+fn lock_state(data_dir: &str) -> Result<std::fs::File> {
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create(true).truncate(false);
+    #[cfg(unix)]
     {
-        use std::io::Write;
-        let mut opts = std::fs::OpenOptions::new();
-        opts.write(true).create(true).truncate(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            opts.mode(0o600);
-        }
-        let mut f = opts.open(&tmp).context("write hitl.json")?;
-        f.write_all(&json)?;
-        f.sync_all()?;
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
     }
-    std::fs::rename(&tmp, &path).context("replace hitl.json")?;
-    Ok(())
+    let file = opts.open(Path::new(data_dir).join("hitl.lock")).context("open hitl.lock")?;
+    file.lock().context("lock hitl.lock")?;
+    Ok(file)
 }
 
 struct Paired {
     relay_url: String,
-    root: Zeroizing<[u8; 32]>,
-    agent: proto::AgentSecret,
-    phone: proto::PhonePublic,
     tor: bool,
+    chain: DayChain,
+    agent_public: [u8; 32],
+    phone_signing: [u8; 32],
+    wake: Option<wire::WakeTarget>,
 }
 
 impl Pairing {
+    fn chain(&self) -> Result<DayChain> {
+        Ok(DayChain::new(self.epoch, unb64(&self.chain_key)?))
+    }
+
     fn open(&self) -> Result<Paired> {
         Ok(Paired {
             relay_url: self.relay_url.clone(),
-            root: Zeroizing::new(unb64(&self.root)?),
-            agent: proto::AgentSecret::from_bytes(unb64(&self.agent_secret)?),
-            phone: proto::PhonePublic {
-                x25519: unb64(&self.phone_x25519)?,
-                ed25519: unb64(&self.phone_ed25519)?,
-            },
             tor: self.tor,
+            chain: self.chain()?,
+            agent_public: unb64(&self.agent_public)?,
+            phone_signing: unb64(&self.phone_signing)?,
+            wake: self.wake.clone(),
         })
     }
 }
 
 impl Paired {
-    async fn net(&self, data_dir: &str) -> Result<Net> {
-        Net::for_relay(&self.relay_url, self.tor, Path::new(data_dir)).await
+    fn route<'a>(&'a self, data_dir: &'a str) -> Route<'a> {
+        Route { relay_url: &self.relay_url, tor: self.tor, state_dir: Path::new(data_dir) }
     }
+
+    async fn mailbox<'a>(&'a self, data_dir: &'a str, created_at: u64) -> Result<Mailbox<'a>> {
+        self.route(data_dir).open(self.chain.day(epoch_of(created_at))?, Side::Agent).await
+    }
+}
+
+/// The current pairing, after erasing the keys of days that are over.
+fn paired(data_dir: &str) -> Result<Paired> {
+    let _lock = lock_state(data_dir)?;
+    let mut pairing = load_state(data_dir)?.ok_or_else(|| anyhow!("No phone is paired. Run `zipher pair` first."))?;
+    if pairing.closed {
+        bail!(PHONE_LEFT);
+    }
+    let mut chain = pairing.chain()?;
+    if chain.advance_to(proto::oldest_open_epoch(now_unix()))? {
+        pairing.epoch = chain.epoch();
+        pairing.chain_key.zeroize();
+        pairing.chain_key = b64(chain.key());
+        save_state(data_dir, Some(pairing.clone()))?;
+    }
+    pairing.open()
+}
+
+/// Change the saved pairing `p`, unless the phone was paired anew meanwhile.
+fn update(data_dir: &str, p: &Paired, change: impl FnOnce(&mut Pairing)) -> Result<()> {
+    let _lock = lock_state(data_dir)?;
+    if let Some(mut pairing) = load_state(data_dir)?.filter(|now| now.phone_signing == b64(&p.phone_signing)) {
+        change(&mut pairing);
+        save_state(data_dir, Some(pairing))?;
+    }
+    Ok(())
+}
+
+/// Remember where to wake the phone.
+fn remember_wake(data_dir: &str, p: &Paired, wake: &Option<wire::WakeTarget>) -> Result<()> {
+    if p.wake == *wake {
+        return Ok(());
+    }
+    update(data_dir, p, |pairing| pairing.wake = wake.clone())
+}
+
+/// The relay says the mailbox is closed: remember it if the phone did that.
+fn agent_closed(data_dir: &str, p: &Paired, mailbox: &Mailbox<'_>, reply: &Reply) -> anyhow::Error {
+    if mailbox.peer_left(reply) {
+        if let Err(e) = update(data_dir, p, |pairing| pairing.closed = true) {
+            return e;
+        }
+    }
+    mailbox.closed(reply)
 }
 
 /// Public summary of the agent's pairing state. Contains no secrets.
@@ -168,18 +337,32 @@ pub struct HitlStatus {
 }
 
 pub fn status(data_dir: &str) -> Result<HitlStatus> {
-    let s = load_state(data_dir)?;
+    let p = load_state(data_dir)?;
     Ok(HitlStatus {
-        paired: s.pairing.is_some(),
-        relay_url: s.pairing.as_ref().map(|p| p.relay_url.clone()),
-        agent_name: s.pairing.as_ref().map(|p| p.agent_name.clone()),
-        paired_at: s.pairing.as_ref().map(|p| p.paired_at),
-        tor: s.pairing.as_ref().map(|p| p.tor),
+        paired: p.is_some(),
+        relay_url: p.as_ref().map(|p| p.relay_url.clone()),
+        agent_name: p.as_ref().map(|p| p.agent_name.clone()),
+        paired_at: p.as_ref().map(|p| p.paired_at),
+        tor: p.as_ref().map(|p| p.tor),
     })
 }
 
-pub fn is_paired(data_dir: &str) -> bool {
-    load_state(data_dir).map(|s| s.pairing.is_some()).unwrap_or(false)
+/// Fails when the pairing cannot be read, so nobody mistakes that for having
+/// no phone to ask.
+pub fn is_paired(data_dir: &str) -> Result<bool> {
+    Ok(load_state(data_dir)?.is_some())
+}
+
+/// Whether the paired phone ended the pairing. Nothing may be paid until the
+/// operator decides how to go on.
+pub fn phone_left(data_dir: &str) -> Result<bool> {
+    Ok(load_state(data_dir)?.is_some_and(|p| p.closed))
+}
+
+/// Names the current pairing. An approval counts only while the phone that
+/// gave it is still the paired one.
+pub fn pairing_id(data_dir: &str) -> Result<Option<String>> {
+    Ok(load_state(data_dir)?.filter(|p| !p.closed).map(|p| p.phone_signing.clone()))
 }
 
 // ---------------------------------------------------------------------------
@@ -188,7 +371,7 @@ pub fn is_paired(data_dir: &str) -> bool {
 
 /// What the operator shows to the phone. `uri` contains the pairing secret:
 /// display it locally as a QR code, never send it anywhere else.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Clone, Serialize)]
 pub struct PairingStart {
     pub uri: String,
     pub check_code: String,
@@ -197,32 +380,56 @@ pub struct PairingStart {
     pub tor: bool,
 }
 
+enum Step {
+    /// No phone yet.
+    Commit,
+    /// A phone committed to its keys and we answered with our nonce.
+    Reveal(proto::AgentPairing),
+    /// Both screens show the code.
+    Compare(Box<proto::Paired>),
+    Done,
+}
+
 /// An unfinished pairing. It holds the pairing secret in memory only and is
 /// meant for the operator's own terminal (`zipher pair`). Never expose it to
 /// an agent: whoever holds the secret could pair a fake phone.
 pub struct PairingSession {
     offer: proto::PairingOffer,
     agent: proto::AgentSecret,
+    tokens: proto::ChannelTokens,
     net: Net,
     tor: bool,
     started: std::time::Instant,
-    /// The phone that answered, held until the operator confirms its code.
-    answered: std::sync::Mutex<Option<proto::PhonePublic>>,
+    step: tokio::sync::Mutex<Step>,
     pub start: PairingStart,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PairingProgress {
-    /// Waiting for the phone to scan and confirm.
+    /// Waiting for the phone to scan and answer.
     Waiting,
-    /// A phone answered. Ask the operator whether their phone shows `code`,
-    /// then call [`PairingSession::confirm`] or [`PairingSession::reject`].
-    /// Nothing is saved until then: if someone else scanned the pairing code
-    /// first, their phone, not the owner's, would be the one answering.
-    Confirm { code: String },
+    /// A phone answered. Have the operator type the code their phone shows and
+    /// pass it to [`PairingSession::confirm`], or call
+    /// [`PairingSession::reject`]. Nothing is saved until then: if someone else
+    /// scanned the pairing code first, their phone, not the owner's, would be
+    /// the one answering. The code is not given out here, so nobody can
+    /// confirm it by habit without looking at the phone.
+    Confirm,
     /// The pairing code expired; start again.
     Expired,
+}
+
+fn pair_url(offer: &proto::PairingOffer, stage: &str) -> String {
+    format!("{}/v1/channels/{}/pair/{stage}", offer.relay_url, b64(&offer.channel_id))
+}
+
+fn pair_step<T: Serialize>(message: &T) -> Result<Vec<u8>> {
+    Ok(serde_json::to_vec(&wire::PairStep { body: serde_json::to_string(message)? })?)
+}
+
+fn read_step<T: serde::de::DeserializeOwned>(reply: &Reply) -> Result<T> {
+    serde_json::from_str(&reply.json::<wire::PairStep>()?.body).context("unexpected pairing message")
 }
 
 /// Register a pairing channel with the relay and return the session to poll.
@@ -233,133 +440,178 @@ pub async fn start_pairing(
     agent_name: &str,
     tor: bool,
 ) -> Result<PairingSession> {
-    let relay_url = relay_url.unwrap_or(DEFAULT_RELAY_URL).trim_end_matches('/').to_string();
     let agent = proto::AgentSecret::generate();
-    let offer = proto::PairingOffer::new(&relay_url, agent_name, &agent)?;
+    let offer = proto::PairingOffer::new(relay_url.unwrap_or(DEFAULT_RELAY_URL), agent_name, &agent)?;
     let tokens = offer.tokens();
-    let net = Net::for_relay(&relay_url, tor, Path::new(data_dir)).await?;
-
-    let body = serde_json::to_vec(&wire::RegisterChannel {
-        channel_id: b64(&offer.channel_id),
-        agent_token_hash: b64(&proto::token_hash(&tokens.agent)),
-        phone_token_hash: b64(&proto::token_hash(&tokens.phone)),
-        rotated: false,
-        pow: registration_work(offer.channel_id).await?,
-    })?;
-    let r = net.post(&format!("{relay_url}/v1/channels"), None, Some(body)).await?;
-    if r.status != 201 {
-        bail!("Relay refused the pairing ({})", r.status);
-    }
-
+    let net = Net::for_mailbox(&offer.relay_url, tor, Path::new(data_dir), &offer.channel_id).await?;
+    register(&net, &offer.relay_url, &offer.channel_id, &tokens.agent, &tokens.phone, false).await?;
     let start = PairingStart {
         uri: offer.to_uri(),
         check_code: offer.check_code(),
-        relay_url,
+        relay_url: offer.relay_url.clone(),
         expires_in_secs: PAIRING_TTL_SECS,
         tor: net.is_tor(),
     };
     Ok(PairingSession {
         offer,
         agent,
+        tokens,
         net,
         tor,
         started: std::time::Instant::now(),
-        answered: std::sync::Mutex::new(None),
+        step: tokio::sync::Mutex::new(Step::Commit),
         start,
     })
 }
 
 impl PairingSession {
-    /// Check whether a phone has answered.
-    pub async fn poll(&self, _data_dir: &str) -> Result<PairingProgress> {
-        if let Some(phone) = *self.answered.lock().expect("pairing state") {
-            return Ok(PairingProgress::Confirm { code: proto::paired_code(&self.offer.agent_public, &phone) });
+    /// Move the pairing along as far as the phone's messages allow.
+    pub async fn poll(&self) -> Result<PairingProgress> {
+        let mut step = self.step.lock().await;
+        loop {
+            let stage = match &*step {
+                Step::Compare(_) => return Ok(PairingProgress::Confirm),
+                Step::Done => bail!("This pairing is finished. Run `zipher pair` again."),
+                Step::Commit => "commit",
+                Step::Reveal(_) => "reveal",
+            };
+            if self.started.elapsed() >= Duration::from_secs(PAIRING_TTL_SECS) {
+                return Ok(PairingProgress::Expired);
+            }
+            let r = self.net.get(&pair_url(&self.offer, stage), Some(&self.tokens.agent)).await?;
+            match r.status {
+                200 => {}
+                204 => return Ok(PairingProgress::Waiting),
+                404 => return Ok(PairingProgress::Expired),
+                s => bail!("Relay returned {s}"),
+            }
+            *step = match &*step {
+                Step::Reveal(pairing) => {
+                    Step::Compare(Box::new(pairing.finish(&self.offer, &self.agent, &read_step(&r)?)?))
+                }
+                _ => {
+                    let (pairing, nonce) = proto::AgentPairing::answer(&self.offer, &read_step(&r)?, now_unix())?;
+                    self.send("nonce", &nonce).await?;
+                    Step::Reveal(pairing)
+                }
+            };
         }
-        if self.started.elapsed() >= Duration::from_secs(PAIRING_TTL_SECS) {
-            return Ok(PairingProgress::Expired);
-        }
-        let tokens = self.offer.tokens();
-        let r = self
-            .net
-            .get(
-                &format!("{}/v1/channels/{}/pair", self.offer.relay_url, b64(&self.offer.channel_id)),
-                Some(&tokens.agent),
-            )
-            .await?;
-        match r.status {
-            204 => return Ok(PairingProgress::Waiting),
-            404 => return Ok(PairingProgress::Expired),
-            200 => {}
-            s => bail!("Relay returned {s}"),
-        }
-        let pair: proto::PairResponse = r.json()?;
-        let phone = proto::verify_pair_response(&self.offer, &pair)?;
-        *self.answered.lock().expect("pairing state") = Some(phone);
-        Ok(PairingProgress::Confirm { code: proto::paired_code(&self.offer.agent_public, &phone) })
     }
 
-    /// The operator saw the same code on their phone: save the pairing.
-    pub async fn confirm(&self, data_dir: &str) -> Result<()> {
-        let phone = self.answered.lock().expect("pairing state").ok_or_else(|| anyhow!("No phone has answered yet."))?;
-        let mut state = load_state(data_dir)?;
-        if let Some(old) = state.pairing.take() {
-            if let Ok(p) = old.open() {
-                let _ = revoke_days(&p, data_dir).await;
-            }
+    async fn send<T: Serialize>(&self, stage: &str, message: &T) -> Result<()> {
+        let r = self.net.post_again(&pair_url(&self.offer, stage), &self.tokens.agent, pair_step(message)?).await?;
+        match r.status {
+            201 => Ok(()),
+            404 => bail!("The pairing code expired. Run `zipher pair` again."),
+            s => bail!("Relay returned {s}"),
         }
-        state.pairing = Some(Pairing {
+    }
+
+    /// Whether `typed`, read by the operator from their own phone, is the code
+    /// of the phone that answered. Spaces are ignored.
+    pub async fn code_matches(&self, typed: &str) -> bool {
+        let digits: String = typed.chars().filter(|c| !c.is_whitespace()).collect();
+        matches!(&*self.step.lock().await, Step::Compare(p) if p.code == digits)
+    }
+
+    /// The operator typed the code their phone shows: save the pairing and
+    /// tell the phone.
+    pub async fn confirm(&self, data_dir: &str, typed: &str) -> Result<()> {
+        if !self.code_matches(typed).await {
+            bail!("That is not the code of the phone that answered.");
+        }
+        let mut step = self.step.lock().await;
+        let Step::Compare(p) = &*step else { bail!("No phone has answered yet.") };
+        // The relay drops the pairing messages at this age, so the phone could
+        // no longer learn the answer.
+        if self.started.elapsed() >= Duration::from_secs(PAIRING_TTL_SECS) {
+            bail!("The pairing code expired. Run `zipher pair` again.");
+        }
+        let new = Pairing {
             relay_url: self.offer.relay_url.clone(),
-            root: b64(self.offer.rotation_root().as_ref()),
-            agent_secret: b64(self.agent.to_bytes().as_ref()),
-            phone_x25519: b64(&phone.x25519),
-            phone_ed25519: b64(&phone.ed25519),
             agent_name: self.offer.agent_name.clone(),
+            agent_public: b64(&p.agent_public),
+            phone_signing: b64(&p.phone_signing),
+            epoch: p.chain.epoch(),
+            chain_key: b64(p.chain.key()),
             paired_at: now_unix(),
             tor: self.tor,
-        });
-        save_state(data_dir, &state)?;
+            wake: None,
+            closed: false,
+        };
+        let old = {
+            let _lock = lock_state(data_dir)?;
+            let old = load_state(data_dir).ok().flatten();
+            save_state(data_dir, Some(new))?;
+            old
+        };
+        // From here the phone may have been told, whatever the relay answers.
+        // Going back could leave the owner's phone saying "paired" while the
+        // agent pays without asking it, so the new pairing stays.
+        let told = self.send("result", &p.result(true)).await;
+        *step = Step::Done;
+        drop(step);
+        if let Some(Ok(old)) = old.map(|p| p.open()) {
+            let _ = revoke_days(&old.route(data_dir), &old.chain, Side::Agent).await;
+        }
+        told.context("The relay failed at the last step. If your phone says it is paired, you are done. If not, run `zipher pair` again; until then payments that need approval stay blocked")?;
         tracing::info!("[HITL] Paired with phone");
         Ok(())
     }
 
-    /// The codes differ: someone else's phone answered. Revoke its mailboxes
-    /// so it learns it was refused, and keep any existing pairing.
-    pub async fn reject(&self, data_dir: &str) -> Result<()> {
-        let Some(phone) = self.answered.lock().expect("pairing state").take() else { return Ok(()) };
-        let p = Paired {
-            relay_url: self.offer.relay_url.clone(),
-            root: self.offer.rotation_root(),
-            agent: proto::AgentSecret::from_bytes(*self.agent.to_bytes()),
-            phone,
-            tor: self.tor,
-        };
-        revoke_days(&p, data_dir).await
+    /// The codes differ: someone else's phone answered. Tell it so, and keep
+    /// any existing pairing.
+    pub async fn reject(&self) -> Result<()> {
+        let mut step = self.step.lock().await;
+        if let Step::Compare(p) = &*step {
+            let refusal = p.result(false);
+            *step = Step::Done;
+            self.send("result", &refusal).await?;
+        }
+        Ok(())
     }
 }
 
-/// Revoke today's and the coming week's mailboxes so the phone learns it was
-/// unpaired whenever it next checks.
-async fn revoke_days(p: &Paired, data_dir: &str) -> Result<()> {
-    let base = p.net(data_dir).await?;
-    let today = epoch_of(now_unix());
-    for e in today..=today + DAYS_AHEAD {
-        let net = base.isolated();
-        let day = proto::epoch_channel(&p.root, e);
-        ensure_day(&net, &p.relay_url, &day).await?;
-        net.post(&channel_url(&p.relay_url, &day, "/revoke"), Some(&day.agent_token), None).await?;
+/// Forget the phone and close the mailboxes. Works even when the saved
+/// pairing cannot be read.
+pub async fn unpair(data_dir: &str) -> Result<()> {
+    let old = {
+        let _lock = lock_state(data_dir)?;
+        let old = load_state(data_dir).ok().flatten();
+        save_state(data_dir, None)?;
+        old
+    };
+    if let Some(Ok(p)) = old.map(|p| p.open()) {
+        let _ = revoke_days(&p.route(data_dir), &p.chain, Side::Agent).await;
     }
     Ok(())
 }
 
-/// Forget the phone and revoke the mailboxes.
-pub async fn unpair(data_dir: &str) -> Result<()> {
-    let mut state = load_state(data_dir)?;
-    if let Some(p) = state.pairing.take() {
-        if let Ok(p) = p.open() {
-            let _ = revoke_days(&p, data_dir).await;
+/// Right after pairing, wait for the phone to say how to wake it. Returns
+/// whether it did.
+pub async fn await_wake_target(data_dir: &str, up_to: Duration) -> Result<bool> {
+    let p = paired(data_dir)?;
+    let mailbox = p.mailbox(data_dir, now_unix()).await?;
+    let until = std::time::Instant::now() + up_to;
+    loop {
+        if let Some(wake) = read_wake(&mailbox).await? {
+            remember_wake(data_dir, &p, &wake)?;
+            return Ok(wake.is_some());
         }
+        if std::time::Instant::now() >= until {
+            return Ok(false);
+        }
+        tokio::time::sleep(Duration::from_secs(2)).await;
     }
-    save_state(data_dir, &state)
+}
+
+/// The phone's note for today: absent, "don't wake me", or where to.
+async fn read_wake(mailbox: &Mailbox<'_>) -> Result<Option<Option<wire::WakeTarget>>> {
+    let r = mailbox.get("/wake").await?;
+    match r.status {
+        200 => Ok(proto::open_wake(&mailbox.day, &r.json()?).ok()),
+        _ => Ok(None),
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -375,19 +627,30 @@ pub struct ApprovalInput<'a> {
     pub memo: Option<&'a str>,
     pub context_id: Option<&'a str>,
     pub tool: &'a str,
+    pub purchase: Option<Purchase>,
 }
 
-fn paired(data_dir: &str) -> Result<Paired> {
-    load_state(data_dir)?
-        .pairing
-        .ok_or_else(|| anyhow!("No phone is paired. Run `zipher pair` first."))?
-        .open()
+/// Shop text made safe to show: hidden characters removed, cut to length.
+pub fn shop_text(text: &str, max: usize) -> Option<String> {
+    let mut out = String::new();
+    for c in text.chars() {
+        let c = if c.is_whitespace() { ' ' } else { c };
+        if proto::misleading_char(c) || (c == ' ' && (out.is_empty() || out.ends_with(' '))) {
+            continue;
+        }
+        if out.len() + c.len_utf8() > max {
+            break;
+        }
+        out.push(c);
+    }
+    let out = out.trim_end().to_string();
+    (!out.is_empty()).then_some(out)
 }
 
 /// Encrypt the send for the paired phone and post it to today's mailbox.
 /// Keep the returned request: the decision is only checked against this copy.
 pub async fn request_approval(data_dir: &str, input: ApprovalInput<'_>) -> Result<ApprovalRequest> {
-    let p = paired(data_dir)?;
+    let mut p = paired(data_dir)?;
     let now = now_unix();
     let req = ApprovalRequest {
         approval_id: proto::new_approval_id(),
@@ -398,26 +661,46 @@ pub async fn request_approval(data_dir: &str, input: ApprovalInput<'_>) -> Resul
         memo: input.memo.map(str::to_string),
         context_id: input.context_id.map(str::to_string),
         tool: input.tool.to_string(),
+        purchase: input.purchase,
         created_at: now,
         expires_at: now + APPROVAL_TTL_SECS,
     };
-    let day = proto::epoch_channel(&p.root, epoch_of(req.created_at));
-    let sealed = proto::seal_request(&p.agent, &p.phone, &day.channel_id, &req)?;
-    let net = p.net(data_dir).await?;
-    ensure_day(&net, &p.relay_url, &day).await?;
+    let wake = {
+        let mailbox = p.mailbox(data_dir, now).await?;
+        read_wake(&mailbox).await.unwrap_or(None)
+    };
+    if let Some(wake) = wake {
+        remember_wake(data_dir, &p, &wake)?;
+        p.wake = wake;
+    }
+    let mailbox = p.mailbox(data_dir, now).await?;
+    let sealed = proto::seal_request(&mailbox.day, &req)?;
     let body = serde_json::to_vec(&wire::PostRequest {
         approval_id: req.approval_id.clone(),
         expires_at: req.expires_at,
         sealed,
+        wake: p.wake.clone(),
     })?;
-    let r = net.post(&channel_url(&p.relay_url, &day, "/requests"), Some(&day.agent_token), Some(body)).await?;
+    let r = mailbox.post("/requests", body).await?;
     match r.status {
-        201 => {}
-        410 => bail!("The phone unpaired this agent. Run `zipher pair` again."),
+        // 409: an earlier attempt arrived but its reply was lost. The id is
+        // random, so it cannot be anyone else's.
+        201 | 409 => {}
+        410 => return Err(agent_closed(data_dir, &p, &mailbox, &r)),
+        429 => bail!("Too many approval requests are open. Wait for them to expire."),
+        400 => bail!("The relay refused the approval request. Check that this computer's date and time are right."),
         s => bail!("Relay refused the approval request ({s})"),
     }
     tracing::info!("[HITL] Approval request sent to paired phone");
     Ok(req)
+}
+
+/// The payment was replaced or finished: take the request off the phone.
+pub async fn cancel_approval(data_dir: &str, req: &ApprovalRequest) -> Result<()> {
+    let p = paired(data_dir)?;
+    let mailbox = p.mailbox(data_dir, req.created_at).await?;
+    mailbox.net.post(&mailbox.url(&format!("/requests/{}/cancel", req.approval_id)), Some(mailbox.token()), None).await?;
+    Ok(())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -426,37 +709,38 @@ pub enum ApprovalOutcome {
     Pending,
     Approved,
     Rejected,
+    /// An answer arrived that the paired phone did not sign for this payment.
+    Invalid,
     Expired,
 }
 
-/// Fetch and verify the phone's decision for a request this agent sent.
-/// Anything that fails verification is treated as a rejection.
+/// Fetch and verify the phone's decision for a request this agent sent. The
+/// relay keeps the decision until it expires, so the caller must use an
+/// approval only once.
 pub async fn check_approval(data_dir: &str, req: &ApprovalRequest) -> Result<ApprovalOutcome> {
-    let now = now_unix();
-    if now > req.expires_at {
+    if now_unix() > req.expires_at {
         return Ok(ApprovalOutcome::Expired);
     }
-    let p = paired(data_dir).map_err(|_| anyhow!("The phone was unpaired while approval was pending."))?;
-    let day = proto::epoch_channel(&p.root, epoch_of(req.created_at));
-    let net = p.net(data_dir).await?;
-    let r = net
-        .get(&channel_url(&p.relay_url, &day, &format!("/decisions/{}", req.approval_id)), Some(&day.agent_token))
-        .await?;
+    let p = paired(data_dir).context("Cannot check the approval")?;
+    let mailbox = p.mailbox(data_dir, req.created_at).await?;
+    let r = mailbox.get(&format!("/decisions/{}", req.approval_id)).await?;
     match r.status {
-        204 => return Ok(ApprovalOutcome::Pending),
-        404 | 410 => return Ok(ApprovalOutcome::Expired),
         200 => {}
+        204 => return Ok(ApprovalOutcome::Pending),
+        404 => return Ok(ApprovalOutcome::Expired),
+        410 => return Err(agent_closed(data_dir, &p, &mailbox, &r)),
         s => bail!("Relay returned {s}"),
     }
-    let sealed: proto::Sealed = r.json()?;
-    let outcome = proto::open_decision(&p.agent, &p.phone, &day.channel_id, &req.approval_id, &sealed)
-        .and_then(|d| proto::verify_decision(&p.agent, &p.phone, req, &d, now));
-    Ok(match outcome {
+    let decision = r
+        .json()
+        .and_then(|sealed| proto::open_decision(&mailbox.day, &req.approval_id, &sealed))
+        .and_then(|d| proto::verify_decision(&p.agent_public, &p.phone_signing, req, &d, now_unix()));
+    Ok(match decision {
         Ok(true) => ApprovalOutcome::Approved,
         Ok(false) => ApprovalOutcome::Rejected,
         Err(e) => {
             tracing::warn!("[HITL] Discarded an invalid decision: {e}");
-            ApprovalOutcome::Rejected
+            ApprovalOutcome::Invalid
         }
     })
 }
@@ -468,7 +752,8 @@ pub async fn check_approval(data_dir: &str, req: &ApprovalRequest) -> Result<App
 /// What the phone shows before the user confirms pairing.
 #[derive(Debug, Clone, Serialize)]
 pub struct PairingPreview {
-    pub relay_url: String,
+    pub relay_host: String,
+    pub default_relay: bool,
     pub agent_name: String,
     pub check_code: String,
 }
@@ -476,30 +761,66 @@ pub struct PairingPreview {
 pub fn phone_preview_pairing(uri: &str) -> Result<PairingPreview> {
     let offer = proto::PairingOffer::from_uri(uri)?;
     Ok(PairingPreview {
-        relay_url: offer.relay_url.clone(),
+        relay_host: proto::relay_host(&offer.relay_url)?.to_string(),
+        default_relay: offer.relay_url == DEFAULT_RELAY_URL,
         agent_name: offer.agent_name.clone(),
         check_code: offer.check_code(),
     })
 }
 
-/// Fresh phone keys, hex encoded, for platform secure storage.
-pub fn phone_generate_keys() -> String {
-    hex::encode(proto::PhoneKeys::generate().to_bytes().as_ref())
+/// The phone's record of a pairing, signing key included. Keep the whole JSON
+/// in platform secure storage.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct PhonePairing {
+    pub version: u32,
+    pub relay_url: String,
+    pub agent_name: String,
+    agent_public: String,
+    signing_key: String,
+    epoch: u64,
+    chain_key: String,
 }
 
-/// The phone's record of a pairing. `root` is a secret: store the whole JSON
-/// in platform secure storage.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct PhonePairing {
-    pub relay_url: String,
-    pub agent_public: String,
-    pub root: String,
-    pub agent_name: String,
+impl Drop for PhonePairing {
+    fn drop(&mut self) {
+        self.signing_key.zeroize();
+        self.chain_key.zeroize();
+    }
 }
 
 impl PhonePairing {
-    fn root(&self) -> Result<Zeroizing<[u8; 32]>> {
-        Ok(Zeroizing::new(unb64(&self.root)?))
+    pub fn from_json(json: &str) -> Result<Self> {
+        let p: Self = serde_json::from_str(json).map_err(|_| anyhow!("Pair your agent again: this pairing cannot be read."))?;
+        anyhow::ensure!(p.version == STATE_VERSION, "Pair your agent again: this pairing is from another version.");
+        Ok(p)
+    }
+    pub fn to_json(&self) -> Result<String> {
+        Ok(serde_json::to_string(self)?)
+    }
+    pub fn relay_host(&self) -> Result<&str> {
+        proto::relay_host(&self.relay_url)
+    }
+    fn chain(&self) -> Result<DayChain> {
+        Ok(DayChain::new(self.epoch, unb64(&self.chain_key)?))
+    }
+    fn signer(&self) -> Result<proto::PhoneSigner> {
+        Ok(proto::PhoneSigner::from_bytes(&*Zeroizing::new(unb64(&self.signing_key)?)))
+    }
+
+    /// Erase the keys of days that are over. Returns whether to save again.
+    pub fn erase_old_keys(&mut self) -> Result<bool> {
+        let mut chain = self.chain()?;
+        let changed = chain.advance_to(proto::oldest_open_epoch(now_unix()))?;
+        if changed {
+            self.epoch = chain.epoch();
+            self.chain_key.zeroize();
+            self.chain_key = b64(chain.key());
+        }
+        Ok(changed)
+    }
+
+    async fn mailbox<'a>(&'a self, route: &PhoneRoute<'a>, epoch: u64) -> Result<Mailbox<'a>> {
+        route.to(&self.relay_url).open(self.chain()?.day(epoch)?, Side::Phone).await
     }
 }
 
@@ -510,99 +831,119 @@ pub struct PhoneRoute<'a> {
     pub use_tor: bool,
 }
 
-impl PhoneRoute<'_> {
-    async fn net(&self, relay_url: &str) -> Result<Net> {
-        Net::for_relay(relay_url, self.use_tor, Path::new(self.state_dir)).await
+impl<'a> PhoneRoute<'a> {
+    fn to(&self, relay_url: &'a str) -> Route<'a> {
+        Route { relay_url, tor: self.use_tor, state_dir: Path::new(self.state_dir) }
     }
 }
 
-fn phone_keys(keys_hex: &str) -> Result<proto::PhoneKeys> {
-    let bytes = Zeroizing::new(hex::decode(keys_hex).map_err(|_| anyhow!("invalid phone key"))?);
-    proto::PhoneKeys::from_bytes(&bytes)
+/// A pairing the computer has not confirmed yet. Contains secrets: keep it in
+/// memory only.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct StagedPairing {
+    /// The code both screens must show.
+    pub code: String,
+    pairing: PhonePairing,
+    result_url: String,
+    token: String,
+    confirm_key: String,
+    channel_id: String,
 }
 
-/// Answer a pairing offer the user has confirmed.
-pub async fn phone_complete_pairing(uri: &str, keys_hex: &str, route: &PhoneRoute<'_>) -> Result<PhonePairing> {
+/// Answer a pairing offer. The computer replies within seconds, since it is
+/// showing the QR code and checking for an answer.
+pub async fn phone_begin_pairing(uri: &str, route: &PhoneRoute<'_>) -> Result<StagedPairing> {
     let offer = proto::PairingOffer::from_uri(uri)?;
-    let keys = phone_keys(keys_hex)?;
-    let tokens = offer.tokens();
-    let net = route.net(&offer.relay_url).await?;
-    let body = serde_json::to_vec(&proto::make_pair_response(&offer, &keys))?;
-    let r = net
-        .post(
-            &format!("{}/v1/channels/{}/pair", offer.relay_url, b64(&offer.channel_id)),
-            Some(&tokens.phone),
-            Some(body),
-        )
-        .await?;
-    match r.status {
-        201 => {}
-        404 => bail!("This pairing code has expired. Start pairing again on the agent."),
-        409 => bail!("This pairing code was already used."),
-        s => bail!("Relay returned {s}"),
-    }
-    Ok(PhonePairing {
-        relay_url: offer.relay_url.clone(),
-        agent_public: b64(&offer.agent_public),
-        root: b64(offer.rotation_root().as_ref()),
-        agent_name: offer.agent_name.clone(),
+    let token = offer.tokens().phone;
+    let net = Net::for_mailbox(&offer.relay_url, route.use_tor, Path::new(route.state_dir), &offer.channel_id).await?;
+    let (phone, commit) = proto::PhonePairing::start(offer.clone());
+    let check = |r: &Reply| match r.status {
+        200 | 201 | 204 => Ok(()),
+        404 => Err(anyhow!("This pairing code has expired. Start pairing again on your computer.")),
+        409 => Err(anyhow!("This pairing code was already used. Start pairing again on your computer.")),
+        s => Err(anyhow!("Relay returned {s}")),
+    };
+    check(&net.post_again(&pair_url(&offer, "commit"), &token, pair_step(&commit)?).await?)?;
+
+    let until = std::time::Instant::now() + Duration::from_secs(90);
+    let nonce = loop {
+        let r = net.get(&pair_url(&offer, "nonce"), Some(&token)).await?;
+        check(&r)?;
+        if r.status == 200 {
+            break read_step(&r)?;
+        }
+        if std::time::Instant::now() >= until {
+            bail!("Your computer did not answer. Check that `zipher pair` is still running, then try again.");
+        }
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+    };
+    let (signer, paired, reveal) = phone.reveal(&nonce, now_unix())?;
+    check(&net.post_again(&pair_url(&offer, "reveal"), &token, pair_step(&reveal)?).await?)?;
+    Ok(StagedPairing {
+        code: paired.code.clone(),
+        pairing: PhonePairing {
+            version: STATE_VERSION,
+            relay_url: offer.relay_url.clone(),
+            agent_name: offer.agent_name.clone(),
+            agent_public: b64(&paired.agent_public),
+            signing_key: b64(signer.to_bytes().as_ref()),
+            epoch: paired.chain.epoch(),
+            chain_key: b64(paired.chain.key()),
+        },
+        result_url: pair_url(&offer, "result"),
+        token: b64(token.as_ref()),
+        confirm_key: b64(paired.confirm_key()),
+        channel_id: b64(&offer.channel_id),
     })
 }
 
-/// The code the phone shows after pairing; the operator compares it with the
-/// one in their terminal.
-pub fn phone_paired_code(pairing: &PhonePairing, keys_hex: &str) -> Result<String> {
-    let agent_public: [u8; 32] = unb64(&pairing.agent_public)?;
-    Ok(proto::paired_code(&agent_public, &phone_keys(keys_hex)?.public()))
+/// Look once whether the operator confirmed on the computer. `None` while
+/// waiting; the pairing is only usable, and only to be saved, once confirmed.
+pub async fn phone_finish_pairing(staged: &StagedPairing, route: &PhoneRoute<'_>) -> Result<Option<PhonePairing>> {
+    let channel_id = unb64(&staged.channel_id)?;
+    let net = Net::for_mailbox(&staged.pairing.relay_url, route.use_tor, Path::new(route.state_dir), &channel_id).await?;
+    let r = net.get(&staged.result_url, Some(&unb64(&staged.token)?)).await?;
+    match r.status {
+        204 => return Ok(None),
+        200 => {}
+        404 => bail!("The pairing code expired before your computer confirmed. Start pairing again."),
+        s => bail!("Relay returned {s}"),
+    }
+    if !proto::verify_pair_result(&unb64(&staged.confirm_key)?, &read_step(&r)?)? {
+        bail!("Your computer refused this phone because the codes did not match. If they did look the same, start pairing again.");
+    }
+    Ok(Some(staged.pairing.clone()))
 }
 
-fn unpaired() -> anyhow::Error {
-    anyhow!("This agent was unpaired.")
-}
-
-/// Decrypt the agent's open requests from today's and yesterday's mailboxes.
-/// Requests that fail to decrypt or validate are skipped.
-pub async fn phone_fetch_requests(
-    pairing: &PhonePairing,
-    keys_hex: &str,
-    route: &PhoneRoute<'_>,
-) -> Result<Vec<ApprovalRequest>> {
-    let keys = phone_keys(keys_hex)?;
-    let root = pairing.root()?;
-    let agent_public: [u8; 32] = unb64(&pairing.agent_public)?;
-    let base = route.net(&pairing.relay_url).await?;
+/// Decrypt the agent's open requests from today's mailbox, and yesterday's
+/// just after midnight UTC. Requests that fail to decrypt or validate are
+/// skipped.
+pub async fn phone_fetch_requests(pairing: &PhonePairing, route: &PhoneRoute<'_>) -> Result<Vec<ApprovalRequest>> {
     let now = now_unix();
     let today = epoch_of(now);
     let mut out = Vec::new();
-    // Yesterday's mailbox only matters for requests sent just before midnight
-    // UTC, which expire within MAX_REQUEST_TTL_SECS. Checking it only then,
-    // on its own circuit, keeps the relay from pairing the two days.
-    let mut days = vec![today];
-    if now - today * proto::EPOCH_SECS <= proto::MAX_REQUEST_TTL_SECS + 60 {
-        days.push(today.saturating_sub(1));
-    }
-    for e in days {
-        let net = base.isolated();
-        let day = proto::epoch_channel(&root, e);
-        let r: Reply = net.get(&channel_url(&pairing.relay_url, &day, "/requests"), Some(&day.phone_token)).await?;
+    let yesterday = Some(proto::oldest_open_epoch(now)).filter(|e| (pairing.epoch..today).contains(e));
+    for e in std::iter::once(today).chain(yesterday) {
+        let mailbox = pairing.mailbox(route, e).await?;
+        let r = mailbox.get("/requests").await?;
         match r.status {
             200 => {}
             404 => {
                 if e == today {
                     // The agent has not used today's mailbox yet.
-                    ensure_day(&net, &pairing.relay_url, &day).await?;
+                    mailbox.create().await?;
                 }
                 continue;
             }
-            410 => return Err(unpaired()),
+            410 => return Err(mailbox.closed(&r)),
             s => bail!("Relay returned {s}"),
         }
         let list: wire::PendingRequests = r.json()?;
         out.extend(
             list.requests
                 .iter()
-                .filter_map(|r| proto::open_request(&keys, &agent_public, &day.channel_id, &r.approval_id, &r.sealed).ok())
-                .filter(|r| r.expires_at >= now && epoch_of(r.created_at) == e),
+                .filter_map(|r| proto::open_request(&mailbox.day, &r.approval_id, &r.sealed).ok())
+                .filter(|r| r.expires_at + proto::CLOCK_SLACK_SECS >= now && epoch_of(r.created_at) == e),
         );
     }
     Ok(out)
@@ -612,282 +953,52 @@ pub async fn phone_fetch_requests(
 /// [`phone_fetch_requests`].
 pub async fn phone_submit_decision(
     pairing: &PhonePairing,
-    keys_hex: &str,
     request: &ApprovalRequest,
     approved: bool,
     route: &PhoneRoute<'_>,
 ) -> Result<()> {
     request.validate()?;
     let now = now_unix();
-    if now > request.expires_at {
+    if now > request.expires_at + proto::CLOCK_SLACK_SECS {
         bail!("This request has expired.");
     }
-    let keys = phone_keys(keys_hex)?;
-    let root = pairing.root()?;
-    let agent_public: [u8; 32] = unb64(&pairing.agent_public)?;
-    let day = proto::epoch_channel(&root, epoch_of(request.created_at));
-    let decision = proto::sign_decision(&keys, &agent_public, request, approved, now);
-    let sealed = proto::seal_decision(&keys, &agent_public, &day.channel_id, &decision)?;
-    let net = route.net(&pairing.relay_url).await?;
-    let r = net
-        .post(
-            &channel_url(&pairing.relay_url, &day, &format!("/decisions/{}", request.approval_id)),
-            Some(&day.phone_token),
-            Some(serde_json::to_vec(&sealed)?),
-        )
-        .await?;
+    let mailbox = pairing.mailbox(route, epoch_of(request.created_at)).await?;
+    let decision = proto::sign_decision(&pairing.signer()?, &unb64(&pairing.agent_public)?, request, approved, now);
+    let sealed = proto::seal_decision(&mailbox.day, &decision)?;
+    let url = mailbox.url(&format!("/decisions/{}", request.approval_id));
+    let r = mailbox.net.post_again(&url, mailbox.token(), serde_json::to_vec(&sealed)?).await?;
     match r.status {
         201 => Ok(()),
-        404 => bail!("This request is no longer open; it may have expired or been answered."),
-        410 => Err(unpaired()),
+        404 => bail!("This request is no longer open: it expired, or your agent withdrew it."),
+        409 => bail!("This request was already answered."),
+        410 => Err(mailbox.closed(&r)),
         s => bail!("Relay returned {s}"),
     }
 }
 
-/// Ask for content-free wake-ups on today's and the coming week's mailboxes.
-/// Re-run whenever the app opens so the window keeps moving forward.
-/// `token` is the APNs device token (hex); `sandbox` for development builds.
-pub async fn phone_set_push(
-    pairing: &PhonePairing,
-    route: &PhoneRoute<'_>,
-    token: Option<(&str, bool)>,
-) -> Result<()> {
-    let root = pairing.root()?;
-    let base = route.net(&pairing.relay_url).await?;
-    let today = epoch_of(now_unix());
-    for e in today..=today + DAYS_AHEAD {
-        let net = base.isolated();
-        let day = proto::epoch_channel(&root, e);
-        ensure_day(&net, &pairing.relay_url, &day).await?;
-        let r = match token {
-            Some((token, sandbox)) => {
-                let body = serde_json::to_vec(&serde_json::json!({"platform": "apns", "token": token, "sandbox": sandbox}))?;
-                net.post(&channel_url(&pairing.relay_url, &day, "/push"), Some(&day.phone_token), Some(body)).await?
-            }
-            None => net.post(&channel_url(&pairing.relay_url, &day, "/push/clear"), Some(&day.phone_token), None).await?,
-        };
-        match r.status {
-            204 => {}
-            410 => return Err(unpaired()),
-            s => bail!("Relay refused the push setting ({s})"),
-        }
+/// Tell the agent where to send wake-ups (APNs device token in hex, and
+/// whether it is a development build), or `None` for no wake-ups. Goes into
+/// today's mailbox only, where the agent picks it up and remembers it.
+pub async fn phone_set_wake(pairing: &PhonePairing, route: &PhoneRoute<'_>, token: Option<(&str, bool)>) -> Result<()> {
+    let target = token.map(|(token, sandbox)| wire::WakeTarget {
+        platform: "apns".into(),
+        token: token.to_string(),
+        sandbox,
+    });
+    let mailbox = pairing.mailbox(route, epoch_of(now_unix())).await?;
+    let r = mailbox.post("/wake", serde_json::to_vec(&proto::seal_wake(&mailbox.day, &target)?)?).await?;
+    match r.status {
+        204 => Ok(()),
+        410 => Err(mailbox.closed(&r)),
+        s => bail!("Relay refused the notification setting ({s})"),
     }
-    Ok(())
 }
 
-/// Unpair from the phone: revoke today's and the coming week's mailboxes.
+/// Unpair from the phone: close today's and the coming week's mailboxes.
 pub async fn phone_unpair(pairing: &PhonePairing, route: &PhoneRoute<'_>) -> Result<()> {
-    let root = pairing.root()?;
-    let base = route.net(&pairing.relay_url).await?;
-    let today = epoch_of(now_unix());
-    for e in today..=today + DAYS_AHEAD {
-        let net = base.isolated();
-        let day = proto::epoch_channel(&root, e);
-        ensure_day(&net, &pairing.relay_url, &day).await?;
-        net.post(&channel_url(&pairing.relay_url, &day, "/revoke"), Some(&day.phone_token), None).await?;
-    }
-    Ok(())
+    revoke_days(&route.to(&pairing.relay_url), &pairing.chain()?, Side::Phone).await
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    async fn spawn_relay() -> String {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        tokio::spawn(async move {
-            axum::serve(listener, zipher_relay::Relay::new(None).router()).await.unwrap();
-        });
-        format!("http://{addr}")
-    }
-
-    fn temp_dir() -> String {
-        let d = std::env::temp_dir().join(format!("zipher-hitl-{}", proto::new_approval_id()));
-        std::fs::create_dir_all(&d).unwrap();
-        d.to_string_lossy().into_owned()
-    }
-
-    fn input(amount: u64) -> ApprovalInput<'static> {
-        ApprovalInput {
-            network: "main",
-            address: "u1merchant",
-            amount,
-            fee: 10_000,
-            memo: Some("invoice 42"),
-            context_id: Some("ctx"),
-            tool: "propose_send",
-        }
-    }
-
-    #[tokio::test]
-    async fn agent_and_phone_complete_an_approval_over_a_real_relay() {
-        // ZIPHER_TEST_RELAY=<url> runs the same flow against a deployed relay
-        // (over Tor unless ZIPHER_TEST_NO_TOR is set).
-        let (relay, tor) = match std::env::var("ZIPHER_TEST_RELAY") {
-            Ok(url) => (url, std::env::var("ZIPHER_TEST_NO_TOR").is_err()),
-            Err(_) => (spawn_relay().await, false),
-        };
-        let dir = temp_dir();
-        let phone_dir = temp_dir();
-        let route = PhoneRoute { state_dir: &phone_dir, use_tor: tor };
-
-        let session = start_pairing(&dir, Some(&relay), "test agent", tor).await.unwrap();
-        let start = session.start.clone();
-        assert_eq!(start.tor, tor);
-        assert_eq!(session.poll(&dir).await.unwrap(), PairingProgress::Waiting);
-        assert!(!status(&dir).unwrap().paired);
-        assert!(!state_path(&dir).exists(), "nothing secret is written before the phone answers");
-
-        let preview = phone_preview_pairing(&start.uri).unwrap();
-        assert_eq!(preview.check_code, start.check_code);
-        let keys = phone_generate_keys();
-        let phone = phone_complete_pairing(&start.uri, &keys, &route).await.unwrap();
-        assert!(phone_complete_pairing(&start.uri, &keys, &route).await.is_err(), "pairing code is single use");
-        let code = phone_paired_code(&phone, &keys).unwrap();
-        assert_eq!(session.poll(&dir).await.unwrap(), PairingProgress::Confirm { code });
-        assert!(!state_path(&dir).exists(), "nothing is saved before the operator confirms");
-        session.confirm(&dir).await.unwrap();
-        let saved = std::fs::read_to_string(state_path(&dir)).unwrap();
-        let secret = start.uri.split("&s=").nth(1).unwrap().split('&').next().unwrap();
-        assert!(!saved.contains(secret), "pairing secret must not be stored");
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let mode = std::fs::metadata(state_path(&dir)).unwrap().permissions().mode();
-            assert_eq!(mode & 0o777, 0o600);
-        }
-
-        // Phone checks before the agent ever wrote today: no error, nothing pending.
-        assert!(phone_fetch_requests(&phone, &keys, &route).await.unwrap().is_empty());
-
-        let req = request_approval(&dir, input(200_000_000)).await.unwrap();
-        assert_eq!(check_approval(&dir, &req).await.unwrap(), ApprovalOutcome::Pending);
-        let open = phone_fetch_requests(&phone, &keys, &route).await.unwrap();
-        assert_eq!(open, vec![req.clone()]);
-        phone_submit_decision(&phone, &keys, &open[0], true, &route).await.unwrap();
-        assert_eq!(check_approval(&dir, &req).await.unwrap(), ApprovalOutcome::Approved);
-        assert_eq!(check_approval(&dir, &req).await.unwrap(), ApprovalOutcome::Expired, "read once");
-
-        // A decision the phone signed for a different amount is refused.
-        let req2 = request_approval(&dir, input(300_000_000)).await.unwrap();
-        let mut altered = phone_fetch_requests(&phone, &keys, &route).await.unwrap().remove(0);
-        altered.amount = 1;
-        phone_submit_decision(&phone, &keys, &altered, true, &route).await.unwrap();
-        assert_eq!(check_approval(&dir, &req2).await.unwrap(), ApprovalOutcome::Rejected);
-
-        let req3 = request_approval(&dir, input(300_000_000)).await.unwrap();
-        let r3 = phone_fetch_requests(&phone, &keys, &route).await.unwrap().remove(0);
-        phone_submit_decision(&phone, &keys, &r3, false, &route).await.unwrap();
-        assert_eq!(check_approval(&dir, &req3).await.unwrap(), ApprovalOutcome::Rejected);
-
-        // Unpairing on the agent is visible to the phone.
-        unpair(&dir).await.unwrap();
-        assert!(!status(&dir).unwrap().paired);
-        let err = phone_fetch_requests(&phone, &keys, &route).await.unwrap_err();
-        assert!(err.to_string().contains("unpaired"));
-        let _ = std::fs::remove_dir_all(dir);
-        let _ = std::fs::remove_dir_all(phone_dir);
-    }
-
-    #[tokio::test]
-    async fn phone_unpair_stops_the_agent() {
-        let relay = spawn_relay().await;
-        let dir = temp_dir();
-        let route = PhoneRoute { state_dir: &dir, use_tor: false };
-        let session = start_pairing(&dir, Some(&relay), "agent", false).await.unwrap();
-        let keys = phone_generate_keys();
-        let phone = phone_complete_pairing(&session.start.uri, &keys, &route).await.unwrap();
-        session.poll(&dir).await.unwrap();
-        session.confirm(&dir).await.unwrap();
-        phone_set_push(&phone, &route, Some((&"ab".repeat(32), true))).await.unwrap();
-        phone_set_push(&phone, &route, None).await.unwrap();
-        phone_unpair(&phone, &route).await.unwrap();
-        let err = request_approval(&dir, input(1)).await.unwrap_err();
-        assert!(err.to_string().contains("unpaired"));
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
-    #[test]
-    fn older_state_reads_as_unpaired() {
-        let dir = temp_dir();
-        std::fs::write(
-            state_path(&dir),
-            r#"{"pairing":{"relay_url":"x","channel_id":"a","agent_secret":"b","agent_token":"c","phone_x25519":"d","phone_ed25519":"e","agent_name":"f","paired_at":1}}"#,
-        )
-        .unwrap();
-        assert!(!status(&dir).unwrap().paired);
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
-    /// Manual device check: `ZIPHER_TEST_RELAY=<url> ZIPHER_PAIR_URI_FILE=<path>
-    /// cargo test -p zipher-engine --lib hitl::tests::manual_phone_flow -- --ignored --nocapture`
-    /// Pairs with a real phone, sends one request and reports the verified outcome.
-    #[tokio::test]
-    async fn a_phone_the_operator_does_not_recognise_is_refused() {
-        let relay = spawn_relay().await;
-        let dir = temp_dir();
-        let phone_dir = temp_dir();
-        let route = PhoneRoute { state_dir: &phone_dir, use_tor: false };
-        let session = start_pairing(&dir, Some(&relay), "test agent", false).await.unwrap();
-        // Someone who saw the QR code answers first.
-        let keys = phone_generate_keys();
-        let intruder = phone_complete_pairing(&session.start.uri, &keys, &route).await.unwrap();
-        assert!(matches!(session.poll(&dir).await.unwrap(), PairingProgress::Confirm { .. }));
-        session.reject(&dir).await.unwrap();
-        assert!(!status(&dir).unwrap().paired);
-        assert!(session.confirm(&dir).await.is_err());
-        let err = phone_fetch_requests(&intruder, &keys, &route).await.unwrap_err();
-        assert!(err.to_string().contains("unpaired"), "{err}");
-    }
-
-    #[tokio::test]
-    #[ignore]
-    async fn manual_phone_flow() {
-        let relay = std::env::var("ZIPHER_TEST_RELAY").expect("ZIPHER_TEST_RELAY");
-        let uri_file = std::env::var("ZIPHER_PAIR_URI_FILE").expect("ZIPHER_PAIR_URI_FILE");
-        let tor = std::env::var("ZIPHER_TEST_NO_TOR").is_err();
-        let dir = temp_dir();
-        let session = start_pairing(&dir, Some(&relay), "Claude on MacBook Pro", tor).await.unwrap();
-        std::fs::write(&uri_file, &session.start.uri).unwrap();
-        println!("check code: {} (tor: {})", session.start.check_code, session.start.tor);
-        loop {
-            match session.poll(&dir).await.unwrap() {
-                PairingProgress::Confirm { code } => {
-                    println!("paired code: {code}");
-                    session.confirm(&dir).await.unwrap();
-                    break;
-                }
-                PairingProgress::Expired => panic!("pairing expired"),
-                PairingProgress::Waiting => tokio::time::sleep(Duration::from_secs(2)).await,
-            }
-        }
-        let _ = std::fs::remove_file(&uri_file);
-        println!("paired");
-        let req = request_approval(&dir, ApprovalInput {
-            network: "main",
-            address: "u1qx7k3m9wz2vpr5hd8lyn4ecaf6tjgs0ux3wq8m2n7vldk9pz4h6rc5ty8gj2fe3sa0kw7xnl",
-            amount: 150_000_000,
-            fee: 10_000,
-            memo: Some("Invoice #1042 — hosting for December"),
-            context_id: Some("order-1042"),
-            tool: "propose_send",
-        })
-        .await
-        .unwrap();
-        println!("request sent");
-        loop {
-            match check_approval(&dir, &req).await.unwrap() {
-                ApprovalOutcome::Pending => tokio::time::sleep(Duration::from_secs(2)).await,
-                other => {
-                    println!("outcome: {other:?}");
-                    break;
-                }
-            }
-        }
-        if let Ok(secs) = std::env::var("ZIPHER_TEST_KEEP_PAIRED_SECS") {
-            tokio::time::sleep(Duration::from_secs(secs.parse().unwrap_or(120))).await;
-        }
-        unpair(&dir).await.unwrap();
-    }
-}
+#[path = "hitl_tests.rs"]
+mod tests;

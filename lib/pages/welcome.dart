@@ -141,18 +141,6 @@ class _WelcomePageState extends State<WelcomePage>
                         .push('/disclaimer', extra: 'restore'),
                   ),
 
-                  const Gap(6),
-
-                  // Shared (FROST) wallets are for groups; keep them reachable
-                  // without competing with the first choice.
-                  ZipherButton(
-                    label: 'Shared wallet',
-                    kind: ZipherButtonKind.plain,
-                    size: ZipherButtonSize.small,
-                    color: ZipherColors.text60,
-                    onPressed: () => _sharedWalletOptions(context),
-                  ),
-
                   if (_hasExistingWallets) ...[
                     const Gap(8),
                     ZipherButton(
@@ -173,55 +161,6 @@ class _WelcomePageState extends State<WelcomePage>
     );
   }
 
-  void _sharedWalletOptions(BuildContext context) {
-    showModalBottomSheet<void>(
-      context: context,
-      showDragHandle: true,
-      backgroundColor: ZipherColors.surface,
-      builder: (sheet) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(
-              ZipherSpacing.md, 0, ZipherSpacing.md, ZipherSpacing.md),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              const Padding(
-                padding: EdgeInsets.fromLTRB(
-                    ZipherSpacing.xs, 0, 0, ZipherSpacing.xs),
-                child: Text('Shared wallet', style: ZipherType.title),
-              ),
-              const Padding(
-                padding: EdgeInsets.fromLTRB(
-                    ZipherSpacing.xs, 0, 0, ZipherSpacing.md),
-                child: Text(
-                    'A wallet several people control together, where payments need more than one approval.',
-                    style: ZipherType.subhead),
-              ),
-              ZipherWidgets.group([
-                ZipherWidgets.row(
-                  icon: Icons.group_add_rounded,
-                  title: 'Create a shared wallet',
-                  onTap: () {
-                    Navigator.of(sheet).pop();
-                    GoRouter.of(context).push('/wallet/frost');
-                  },
-                ),
-                ZipherWidgets.row(
-                  icon: Icons.link_rounded,
-                  title: 'Join with an invite',
-                  onTap: () {
-                    Navigator.of(sheet).pop();
-                    GoRouter.of(context).push('/wallet/join');
-                  },
-                ),
-              ]),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
 }
 
 // ─── Beam painter (matching home page style) ─────────────────

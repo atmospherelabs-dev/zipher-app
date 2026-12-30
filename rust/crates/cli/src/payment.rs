@@ -762,9 +762,9 @@ mod tests {
     async fn an_evm_payment_is_held_to_the_zec_limits() {
         for (name, policy, code) in [
             ("max", "max_per_tx = 19999999\n", "POLICY_EXCEEDED"),
-            ("daily", "daily_limit = 19999999\n", "POLICY_EXCEEDED"),
-            ("approval", "approval_threshold = 19999999\n", "APPROVAL_REQUIRED"),
-            ("allow", "allowlist = [\"0x0000000000000000000000000000000000000001\"]\n", "ADDRESS_NOT_ALLOWED"),
+            ("daily", "max_per_tx = 0\ndaily_limit = 19999999\n", "POLICY_EXCEEDED"),
+            ("approval", "max_per_tx = 0\ndaily_limit = 0\napproval_threshold = 19999999\n", "APPROVAL_REQUIRED"),
+            ("allow", "max_per_tx = 0\ndaily_limit = 0\nallowlist = [\"0x0000000000000000000000000000000000000001\"]\n", "ADDRESS_NOT_ALLOWED"),
             ("context", "require_context_id = true\n", "CONTEXT_REQUIRED"),
             ("corrupt", "max_per_tx = [broken", "policy.toml"),
         ] {

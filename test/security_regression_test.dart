@@ -6,7 +6,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:zipher/pages/sensitive_qr.dart';
-import 'package:zipher/services/frost_service.dart';
 import 'package:zipher/services/secure_key_store.dart';
 import 'package:zipher/services/wallet_service.dart';
 
@@ -17,7 +16,6 @@ void main() {
   var writes = 0;
   var reads = 0;
   bool failRead = false;
-  bool failDelete = false;
   Completer<void>? readGate;
 
   setUp(() {
@@ -25,7 +23,6 @@ void main() {
     writes = 0;
     reads = 0;
     failRead = false;
-    failDelete = false;
     readGate = null;
     SharedPreferences.setMockInitialValues({});
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
@@ -43,7 +40,6 @@ void main() {
           storage[key!] = args['value'] as String;
           return null;
         case 'delete':
-          if (failDelete) throw PlatformException(code: 'keychain_unavailable');
           storage.remove(key);
           return null;
         case 'readAll':
@@ -82,60 +78,8 @@ void main() {
     expect(writes, 1);
   });
 
-  test('shared-wallet deletion removes share and relay key on both networks',
-      () async {
-    for (final id in ['deleted', 'deleted_testnet', 'keep']) {
-      storage['frost_key_package_$id'] = 'share';
-      storage['frost_relay_private_key_$id'] = 'relay';
-    }
-    await FrostService.instance.deleteWalletMaterial('deleted');
-    await FrostService.instance.deleteWalletMaterial('deleted_testnet');
-    expect(storage.keys.toSet(),
-        {'frost_key_package_keep', 'frost_relay_private_key_keep'});
-  });
-
-  test('missing registry never authorizes erasing retained shared-wallet keys',
-      () async {
-    storage.addAll({
-      'frost_key_package_keep': 'share',
-      'frost_relay_private_key_unknown': 'relay',
-      'seed_wallet_keep': 'test-placeholder'
-    });
-    await FrostService.instance.resumeExplicitDeletions();
-    expect(storage.length, 3);
-    await FrostService.instance.queueWalletDeletion('unknown');
-    await FrostService.instance.resumeExplicitDeletions();
-    expect(
-        storage.keys.toSet(), {'frost_key_package_keep', 'seed_wallet_keep'});
-    await FrostService.instance.resumeExplicitDeletions();
-    expect(storage.length, 2);
-  });
-
-  test('failed key deletion retains explicit intent and safely retries',
-      () async {
-    storage['frost_key_package_deleted'] = 'share';
-    await FrostService.instance.queueWalletDeletion('deleted');
-    failDelete = true;
-    await expectLater(FrostService.instance.resumeExplicitDeletions(),
-        throwsA(isA<PlatformException>()));
-    final prefs = await SharedPreferences.getInstance();
-    expect(prefs.getStringList('frost_pending_deletions_v1'), ['deleted']);
-    expect(storage['frost_key_package_deleted'], 'share');
-    failDelete = false;
-    await FrostService.instance.resumeExplicitDeletions();
-    expect(storage, isEmpty);
-    expect(prefs.getStringList('frost_pending_deletions_v1'), isEmpty);
-  });
-
-  test('unbound sends and remote FROST approval fail before key access',
-      () async {
+  test('unbound sends fail before key access', () async {
     await expectLater(WalletService.instance.confirmSend(), throwsStateError);
-    await expectLater(
-        FrostService.instance.approveSigningRequest(walletId: 'unused'),
-        throwsStateError);
-    await expectLater(
-        FrostService.instance.cosignerFinishSigning(walletId: 'unused'),
-        throwsStateError);
     expect(reads, 0);
   });
 

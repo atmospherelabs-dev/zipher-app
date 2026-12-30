@@ -155,11 +155,10 @@ void main() {
       () => service.createNewWallet('fixture'),
       () => service.restoreWallet('fixture', 'synthetic fixture', 90),
       () => service.restoreWalletFromUfvk('fixture', 'synthetic fixture', 90),
-      () => service.createFrostWallet('fixture', 90),
     ]) {
       await expectLater(operation(), throwsStateError);
     }
-    expect(api.calls, ['enable', 'enable', 'enable', 'enable']);
+    expect(api.calls, ['enable', 'enable', 'enable']);
     expect((await SharedPreferences.getInstance()).getString('wallet_profiles'),
         isNull);
   });

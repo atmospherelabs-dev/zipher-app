@@ -55,13 +55,39 @@ async fn main() -> anyhow::Result<()> {
             sweeper.sweep().await;
         }
     });
+    let saver = relay.clone();
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(Duration::from_secs(2));
+        loop {
+            tick.tick().await;
+            if let Err(e) = saver.flush().await {
+                eprintln!("zipher-relay could not save its state: {e}");
+            }
+        }
+    });
+    let last_save = relay.clone();
 
     let listener = tokio::net::TcpListener::bind(&listen).await?;
     eprintln!("zipher-relay listening on {listen} ({restored} paired channels restored, push {push})");
     axum::serve(listener, relay.router())
-        .with_graceful_shutdown(async {
-            let _ = tokio::signal::ctrl_c().await;
-        })
+        .with_graceful_shutdown(stop_signal())
         .await?;
+    last_save.flush().await?;
     Ok(())
+}
+
+/// Ctrl-C, or the SIGTERM a service manager sends.
+async fn stop_signal() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{signal, SignalKind};
+        if let Ok(mut term) = signal(SignalKind::terminate()) {
+            tokio::select! {
+                _ = tokio::signal::ctrl_c() => {}
+                _ = term.recv() => {}
+            }
+            return;
+        }
+    }
+    let _ = tokio::signal::ctrl_c().await;
 }

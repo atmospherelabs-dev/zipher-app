@@ -100,12 +100,6 @@ class _MorePageState extends State<MorePage> {
                   subtitle: 'Re-sync if balance looks wrong',
                   onTap: () => GoRouter.of(context).push('/more/rescan'),
                 ),
-                _SettingsItem(
-                  icon: Icons.group_rounded,
-                  label: 'Shared Wallet',
-                  subtitle: 'Create or join a FROST wallet',
-                  onTap: () => GoRouter.of(context).push('/wallet/frost'),
-                ),
               ]),
               const Gap(20),
 
@@ -243,15 +237,14 @@ class _TestnetToggleState extends State<_TestnetToggle> {
     final activeId = ws.activeWalletId;
     final profile =
         activeId == null ? null : await WalletRegistry.instance.getById(activeId);
-    // A shared (FROST) or watch-only wallet has no seed to create a wallet on
-    // the other network from. Switching used to create a fresh single-signer
-    // wallet under the shared wallet's name.
+    // A watch-only wallet has no seed to create a wallet on the other network
+    // from. Switching used to create a fresh wallet under its name.
     if (profile != null &&
         profile.isWatchOnly &&
         !await ws.walletExists(walletId: profile.id, testnet: enable)) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-            content: Text('This shared or watch-only wallet has no '
+            content: Text('This watch-only wallet has no '
                 'counterpart on the other network. Switch to a wallet with a '
                 'recovery phrase first.')));
       }

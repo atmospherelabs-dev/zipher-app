@@ -452,6 +452,10 @@ class SFr extends S {
   String get next => 'Suivant';
 
   @override
+  String get authenticationNotConfirmed =>
+      'Impossible de confirmer votre identité';
+
+  @override
   String get noAuthenticationMethod => 'Aucune méthode d\'authentification';
 
   @override

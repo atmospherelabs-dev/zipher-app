@@ -31,6 +31,15 @@ fn audit_db_path(data_dir: &str) -> PathBuf {
 
 fn open_audit_db(data_dir: &str) -> Result<Connection> {
     let path = audit_db_path(data_dir);
+    // It lists every payment. SQLite gives its side files the same mode.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        let file = std::fs::OpenOptions::new().append(true).create(true).mode(0o600).open(&path)?;
+        if file.metadata()?.permissions().mode() & 0o077 != 0 {
+            file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+        }
+    }
     let conn = Connection::open(&path)?;
     conn.execute_batch(
         "PRAGMA journal_mode = WAL;

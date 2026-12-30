@@ -189,6 +189,20 @@ pub(crate) async fn store_pending_send(
     )
 }
 
+/// Identifies the proposal waiting to be signed, if there is one.
+pub fn pending_revision() -> Option<u64> {
+    PENDING_SEND.lock().ok()?.as_ref().map(|p| p.revision)
+}
+
+/// Forget the proposal with this revision, if it is still the one waiting.
+pub fn drop_pending_send(revision: u64) {
+    if let Ok(mut pending) = PENDING_SEND.lock() {
+        if pending.as_ref().is_some_and(|p| p.revision == revision) {
+            *pending = None;
+        }
+    }
+}
+
 /// Keep the pending review signable while the owner decides on their phone.
 pub fn hold_pending_review(lifetime: std::time::Duration) -> Result<()> {
     PENDING_SEND
@@ -615,10 +629,12 @@ pub async fn propose_send(
     let to = Address::try_from_zcash_address(&params, zaddr.clone())
         .map_err(|e| anyhow::anyhow!("Address conversion: {:?}", e))?;
 
-    let is_transparent_dest = matches!(to, Address::Transparent(_));
-
+    // Dropping the memo silently would pay something other than was reviewed.
+    if matches!(to, Address::Transparent(_) | Address::Tex(_)) && memo.as_ref().is_some_and(|m| !m.is_empty()) {
+        anyhow::bail!("A transparent address cannot receive a memo. Remove the memo, or ask for a shielded address.");
+    }
     let memo_bytes = match &memo {
-        Some(m) if !m.is_empty() && !is_transparent_dest => {
+        Some(m) if !m.is_empty() => {
             use std::str::FromStr;
             use zcash_protocol::memo::{Memo, MemoBytes};
             Some(MemoBytes::from(
@@ -629,11 +645,6 @@ pub async fn propose_send(
     };
 
     let confirmations = ConfirmationsPolicy::MIN;
-
-    info!(
-        "Preparing send proposal to {}...",
-        &address[..address.len().min(20)]
-    );
 
     if is_max {
         let proposal = propose_send_max_transfer::<_, _, _, std::convert::Infallible>(
@@ -657,11 +668,7 @@ pub async fn propose_send(
 
         let (send_amount, fee) = proposal_totals(&proposal)?;
 
-        info!(
-            "Proposal ready: {:.8} ZEC + {:.8} ZEC fee",
-            send_amount as f64 / 1e8,
-            fee as f64 / 1e8
-        );
+        info!("Proposal ready");
         store_pending_send(proposal, fee_snapshot).await?;
         Ok((send_amount, fee, true))
     } else {
@@ -680,19 +687,7 @@ pub async fn propose_send(
         .map_err(|e| if priority { e.context("Priority proposal failed") } else { e })?;
 
         let (_, fee) = proposal_totals(&proposal)?;
-        if priority {
-            info!(
-                "Priority proposal ready: {:.8} ZEC + {:.8} ZEC fee (10x marginal fee)",
-                amount as f64 / 1e8,
-                fee as f64 / 1e8
-            );
-        } else {
-            info!(
-                "Proposal ready: {:.8} ZEC + {:.8} ZEC fee",
-                amount as f64 / 1e8,
-                fee as f64 / 1e8
-            );
-        }
+        info!("Proposal ready");
         store_pending_send(proposal, fee_snapshot).await?;
         Ok((amount, fee, true))
     }
@@ -731,7 +726,7 @@ pub struct SendOutcome {
 /// Returns the txid only when a server accepted the transaction. Callers that
 /// retry on error rely on a failed broadcast not being resubmitted later.
 pub async fn confirm_send(seed_phrase: &SecretString) -> Result<String> {
-    let outcome = build_and_broadcast(seed_phrase, false).await?;
+    let outcome = build_and_broadcast(seed_phrase, false, None).await?;
     match outcome.status {
         BroadcastStatus::Accepted => Ok(outcome.txid),
         // The network may have it all the same: name it, so that it can be looked up.
@@ -747,8 +742,20 @@ pub async fn confirm_send(seed_phrase: &SecretString) -> Result<String> {
 /// later resubmission: a late delivery could reach an invoice after it expired.
 /// Unlike it, an unconfirmed broadcast still reports the txid. An error means
 /// nothing was broadcast.
-pub async fn confirm_send_outcome(seed_phrase: &SecretString) -> Result<SendOutcome> {
-    build_and_broadcast(seed_phrase, false).await
+///
+/// Signs only the proposal with this `revision`, and only until `not_after`
+/// (Unix seconds) when given: the moment an approval of it runs out.
+pub async fn confirm_reviewed_send(
+    seed_phrase: &SecretString,
+    revision: u64,
+    not_after: Option<u64>,
+) -> Result<SendOutcome> {
+    build_and_broadcast(seed_phrase, false, Some(ReviewedOnly { revision, not_after })).await
+}
+
+struct ReviewedOnly {
+    revision: u64,
+    not_after: Option<u64>,
 }
 
 /// Step 2 for interactive wallets. An error means nothing was created. Once the
@@ -756,17 +763,24 @@ pub async fn confirm_send_outcome(seed_phrase: &SecretString) -> Result<SendOutc
 /// so a dropped connection cannot strand it, and the outcome says which of the
 /// three network answers was observed.
 pub async fn confirm_send_detailed(seed_phrase: &SecretString) -> Result<SendOutcome> {
-    build_and_broadcast(seed_phrase, true).await
+    build_and_broadcast(seed_phrase, true, None).await
 }
 
 async fn build_and_broadcast(
     seed_phrase: &SecretString,
     save_before_broadcast: bool,
+    only: Option<ReviewedOnly>,
 ) -> Result<SendOutcome> {
     info!("Signing and broadcasting transaction...");
 
     let pending = {
         let mut lock = PENDING_SEND.lock().unwrap();
+        if let (Some(only), Some(pending)) = (&only, lock.as_ref()) {
+            anyhow::ensure!(
+                pending.revision == only.revision,
+                "INVALID_PROPOSAL: the payment changed after it was reviewed; nothing was sent"
+            );
+        }
         lock.take()
             .ok_or_else(|| anyhow::anyhow!("No pending proposal — call propose_send first"))?
     };
@@ -783,10 +797,18 @@ async fn build_and_broadcast(
     let server_url = engine.server_url.clone();
     let db_cipher_key = engine.db_cipher_key.clone();
     drop(engine_guard);
-    let expiry = pending
-        .fee_snapshot
-        .fresh_expiry(u32::from(pending.proposal.min_target_height()))
-        .await?;
+    let target = u32::from(pending.proposal.min_target_height());
+    let expiry = match pending.fee_snapshot.fresh_expiry(target).await {
+        Ok(expiry) => expiry,
+        Err(e) => {
+            // Nothing was signed: a reviewed payment can be confirmed again.
+            let mut lock = PENDING_SEND.lock().unwrap();
+            if only.is_some() && lock.is_none() {
+                *lock = Some(pending);
+            }
+            return Err(e);
+        }
+    };
 
     let mnemonic = bip0039::Mnemonic::<bip0039::English>::from_phrase(seed_phrase.expose_secret())
         .map_err(|_| anyhow::anyhow!("Invalid seed phrase"))?;
@@ -800,6 +822,16 @@ async fn build_and_broadcast(
 
     let prover = load_prover_from_path(&db_data_path)?;
     let spending_keys = SpendingKeys::from_unified_spending_key(usk);
+
+    if let Some(not_after) = only.and_then(|o| o.not_after) {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(u64::MAX, |d| d.as_secs());
+        anyhow::ensure!(
+            now <= not_after,
+            "INVALID_PROPOSAL: the approval expired before signing; nothing was sent. Propose the payment again."
+        );
+    }
 
     let txids = create_proposed_transactions::<
         _,
@@ -826,7 +858,7 @@ async fn build_and_broadcast(
     // The transaction is stored and its inputs are spent in the wallet. From
     // here every path returns an outcome carrying the txid, never a bare error.
     let txid = *txids.first();
-    info!("Transaction built: {}", txid);
+    info!("Transaction built");
     let not_accepted = |status, resubmits, detail: String| SendOutcome {
         txid: txid.to_string(),
         status,
@@ -883,7 +915,7 @@ async fn build_and_broadcast(
     ) {
         Ok(()) => true,
         Err(e) => {
-            debug!("Failed to record pending transaction {} {}: {:?}", txid, when, e);
+            debug!("Failed to record pending transaction {}: {:?}", when, e);
             false
         }
     };
@@ -917,7 +949,7 @@ async fn build_and_broadcast(
             if !save_before_broadcast {
                 resubmits = record("after broadcast");
             }
-            info!("Transaction broadcast accepted. txid={}", txid);
+            info!("Transaction broadcast accepted");
             Ok(SendOutcome {
                 txid: txid.to_string(),
                 status: BroadcastStatus::Accepted,
@@ -928,8 +960,8 @@ async fn build_and_broadcast(
         }
         Err(failure) => {
             warn!(
-                "Transaction {} stored but not accepted (resubmits={}): {}",
-                txid, resubmits, failure.message
+                "Transaction stored but not accepted (resubmits={}): {}",
+                resubmits, failure.message
             );
             Ok(SendOutcome {
                 submitted: failure.submitted,
@@ -1404,98 +1436,6 @@ fn propose_and_create_shielding(
         Some(expiry),
     )
     .map_err(|e| anyhow::anyhow!("Create shielding tx failed: {:?}", e))
-}
-
-/// Create a proved PCZT for transparent -> shielded funds.
-///
-/// This is the FROST/hardware-friendly shielding path: it builds the SDK
-/// shielding proposal and then runs the same Creator + Prover PCZT roles used
-/// by normal sends, without reading any seed material.
-pub async fn create_shield_pczt() -> Result<Vec<u8>> {
-    let fee_snapshot = fees::snapshot(false).await?;
-    let fee_rule = fee_snapshot.fee_rule()?;
-    let engine_guard = ENGINE.lock().await;
-    let engine = engine_guard
-        .as_ref()
-        .ok_or_else(|| anyhow::anyhow!("Engine not initialized"))?;
-
-    fee_snapshot.validate_engine(engine)?;
-    let db_data_path = engine.db_data_path.clone();
-    let params = engine.params;
-    let db_cipher_key = engine.db_cipher_key.clone();
-    drop(engine_guard);
-
-    let mut db_data = open_wallet_db(&db_data_path, params, &db_cipher_key)?;
-    check_pczt_lock(&db_data_path)?;
-
-    let account_id = db_data
-        .get_account_ids()
-        .map_err(|e| anyhow::anyhow!("get_account_ids: {:?}", e))?
-        .into_iter()
-        .next()
-        .ok_or_else(|| anyhow::anyhow!("No accounts in wallet"))?;
-
-    let receivers = db_data
-        .get_transparent_receivers(account_id, true, true)
-        .map_err(|e| anyhow::anyhow!("get_transparent_receivers: {:?}", e))?;
-    let from_addrs: Vec<zcash_transparent::address::TransparentAddress> =
-        receivers.into_keys().collect();
-
-    if from_addrs.is_empty() {
-        return Err(anyhow::anyhow!("No transparent receivers found"));
-    }
-
-    let change_strategy = zcash_client_backend::fees::zip317::SingleOutputChangeStrategy::new(
-        fee_rule,
-        None,
-        ShieldedPool::Orchard,
-        zcash_client_backend::fees::DustOutputPolicy::default(),
-    );
-    let greedy =
-        zcash_client_backend::data_api::wallet::input_selection::GreedyInputSelector::new();
-
-    let proposal = propose_shielding::<_, _, _, _, std::convert::Infallible>(
-        &mut db_data,
-        &params,
-        &greedy,
-        &change_strategy,
-        Zatoshis::from_u64(100_000).unwrap(),
-        &from_addrs,
-        account_id,
-        ConfirmationsPolicy::MIN,
-        CoinbaseFilter::AllTransparentOutputs,
-        None,
-    )
-    .map_err(|e| anyhow::anyhow!("Shielding proposal failed: {:?}", e))?;
-
-    ensure_single_step(proposal.steps().len())?;
-    crate::tx_size::ensure_relayable(&proposal, &params)?;
-    let expiry = fee_snapshot.expiry_at_review(u32::from(proposal.min_target_height()))?;
-    let pczt = create_pczt_from_proposal::<
-        _,
-        _,
-        std::convert::Infallible,
-        _,
-        std::convert::Infallible,
-        _,
-    >(
-        &mut db_data,
-        &params,
-        account_id,
-        OvkPolicy::Sender,
-        &proposal,
-        Some(expiry),
-        BundlePadding::DEFAULT,
-    )
-    .map_err(|e| anyhow::anyhow!("Shield PCZT creation failed: {:?}", e))?;
-
-    let proved_pczt = prove_pczt(pczt, &db_data_path)?;
-    let bytes = proved_pczt
-        .serialize()
-        .map_err(|e| anyhow::anyhow!("PCZT serialize failed: {:?}", e))?;
-    fee_snapshot.validate_current().await?;
-    set_pczt_lock(&db_data_path);
-    Ok(bytes)
 }
 
 fn orchard_circuit_version(branch: u32) -> Result<OrchardCircuitVersion> {

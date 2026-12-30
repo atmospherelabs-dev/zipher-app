@@ -1,7 +1,8 @@
 import 'dart:async';
-import 'dart:io';
+import 'dart:math';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:go_router/go_router.dart';
@@ -15,15 +16,16 @@ import 'app_log.dart';
 
 final _log = createLogger();
 
-/// Approvals for remote agents (zipher-cli / zipher-mcp-server), protocol v1.
+/// Approvals for remote agents (zipher-cli / zipher-mcp-server), protocol v2.
 ///
 /// The relay only carries fixed-size ciphertext in a mailbox that changes every
-/// day, reached over Tor by default. The phone's keys and pairing live in
-/// platform secure storage; decisions are signed with a key that never leaves
-/// this device. Logs never include addresses or amounts.
+/// day, reached over Tor by default. The pairing, with this phone's signing
+/// key, lives in platform secure storage. Encryption keys change every day and
+/// old ones are erased. Logs never include addresses or amounts.
 ///
-/// Push is opt-in: with it on, the relay keeps this device's push token and
-/// Apple sees when a wake-up arrives (never what it is for).
+/// Push is opt-in: with it on, the agent hands this device's push token to the
+/// relay with each request (the relay does not keep it), and Apple sees when a
+/// wake-up arrives, never what it is for.
 class HitlWatchService {
   HitlWatchService._();
   static final instance = HitlWatchService._();
@@ -34,9 +36,10 @@ class HitlWatchService {
       accessibility: KeychainAccessibility.first_unlock_this_device,
     ),
   );
-  static const _keysKey = 'hitl_phone_keys_v1';
-  static const _pairingKey = 'hitl_pairing_v1';
-  static const _legacyPrefsKey = 'hitl_pairing';
+  static const _pairingKey = 'hitl_pairing_v2';
+  static const _v1Keys = ['hitl_phone_keys_v1', 'hitl_pairing_v1'];
+  static const _pairAgainPref = 'hitl_pair_again';
+  static const _answeredPref = 'hitl_answered';
   static const _torPref = 'hitl_tor';
   static const _pushPref = 'hitl_push';
   static const _pushRefreshedPref = 'hitl_push_refreshed_day';
@@ -46,47 +49,88 @@ class HitlWatchService {
   Timer? _timer;
   bool _polling = false;
   final _shownIds = <String>{};
-  final _openIds = <String>{};
+
+  /// Requests answered on this phone, oldest first. Never shown again, even if
+  /// the relay repeats them.
+  final _answered = <String>[];
+
+  /// The one request on screen. Others wait, so an approval cannot land on a
+  /// request that slid in under the finger.
+  String? _openId;
   String? _pairingJson;
   String? _agentName;
+  String? _relayHost;
+  bool _defaultRelay = true;
+  DateTime? _keysCheckedAt;
   bool _useTor = true;
-  bool _pushOn = false;
+  /// Whether notifications are on. Screens listen to it: it can change while they are open.
+  final push = ValueNotifier<bool>(false);
   String? _stateDir;
 
   /// Drives the home indicator and the Agent screen.
   final paired = ValueNotifier<bool>(false);
 
+  /// Something the owner should know about the connection, or null.
+  final problem = ValueNotifier<String?>(null);
+
+  /// Requests the agent took back, or that ran out, while on screen.
+  final withdrawn = ValueNotifier<String?>(null);
+
+  /// A request for the network the app is not on, in words, or null. Such a
+  /// request is never shown for approval; the owner is told to switch.
+  final otherNetwork = ValueNotifier<String?>(null);
+  final _announcedIds = <String>{};
+
+  /// An older pairing stopped working and has to be made again.
+  bool _pairAgain = false;
+  bool get pairAgain => _pairAgain && !isPaired;
+
   bool get isPaired => _pairingJson != null;
   int? _pairedAt;
   int? get pairedAt => _pairedAt;
   String? get agentName => _agentName;
+  String? get relayHost => _relayHost;
+  bool get usesDefaultRelay => _defaultRelay;
   bool get useTor => _useTor;
-  bool get pushEnabled => _pushOn;
+  bool get pushEnabled => push.value;
   /// Push wake-ups need APNs; Android keeps checking while the app is open.
-  bool get pushSupported => Platform.isIOS;
+  bool get pushSupported => defaultTargetPlatform == TargetPlatform.iOS;
 
   Future<String> _dir() async =>
       _stateDir ??= (await getApplicationDocumentsDirectory()).path;
 
   @visibleForTesting
-  void debugSetPaired(String? agentName) {
+  void debugSetPaired(String? agentName, {String relayHost = 'relay.atmospherelabs.dev', bool defaultRelay = true}) {
+    _relayHost = relayHost;
+    _defaultRelay = defaultRelay;
     _agentName = agentName;
     _pairingJson = agentName == null ? null : '{}';
     paired.value = agentName != null;
   }
 
   Future<void> init() async {
-    // The pre-v1 plaintext pairing cannot be upgraded; drop it.
     final prefs = await SharedPreferences.getInstance();
-    if (prefs.containsKey(_legacyPrefsKey)) {
-      await prefs.remove(_legacyPrefsKey);
-      _log.i('[HITL] Removed legacy pairing; pair again with `zipher pair`');
-    }
     _useTor = prefs.getBool(_torPref) ?? true;
-    _pushOn = prefs.getBool(_pushPref) ?? false;
+    push.value = prefs.getBool(_pushPref) ?? false;
+    _pairAgain = prefs.getBool(_pairAgainPref) ?? false;
+    _answered.addAll(prefs.getStringList(_answeredPref) ?? const []);
     try {
+      // Version 1 pairings cannot be upgraded: both sides need new keys.
+      for (final key in _v1Keys) {
+        if (await _storage.read(key: key) == null) continue;
+        await _storage.delete(key: key);
+        _pairAgain = true;
+        await prefs.setBool(_pairAgainPref, true);
+      }
       _pairingJson = await _storage.read(key: _pairingKey);
-      _agentName = _pairingJson == null ? null : _readAgentName(_pairingJson!);
+      if (_pairingJson != null) {
+        try {
+          await _openPairing();
+        } catch (e) {
+          _log.w('[HITL] Stored pairing cannot be used');
+          problem.value = hitlMessage(e, fallback: 'This pairing cannot be read. Unpair, then pair again.');
+        }
+      }
       _pairedAt = prefs.getInt(_pairedAtPref);
       paired.value = _pairingJson != null;
     } on PlatformException catch (e) {
@@ -94,20 +138,32 @@ class HitlWatchService {
     }
   }
 
-  String? _readAgentName(String json) {
-    final m = RegExp(r'"agent_name"\s*:\s*"((?:[^"\\]|\\.)*)"').firstMatch(json);
-    return m?.group(1);
+  /// Read the pairing and erase keys that are no longer needed.
+  Future<void> _openPairing() async {
+    final json = _pairingJson!;
+    final info = await rust_engine.hitlOpenPairing(pairingJson: json);
+    if (!identical(json, _pairingJson)) return;
+    _agentName = info.agentName;
+    _relayHost = info.relayHost;
+    _defaultRelay = info.defaultRelay;
+    _keysCheckedAt = DateTime.now();
+    final updated = info.updatedJson;
+    if (updated != null) {
+      await _storage.write(key: _pairingKey, value: updated);
+      _pairingJson = updated;
+    }
   }
 
   /// A `zipher://pair` link was opened or scanned. Never pairs silently:
   /// shows the confirmation screen with the check code.
-  Future<void> openPairing(String uri) async {
+  /// Returns false when the link is not usable.
+  Future<bool> openPairing(String uri) async {
     final rust_engine.HitlPairingPreview preview;
     try {
       preview = await rust_engine.hitlPreviewPairing(uri: uri);
     } catch (e) {
       _log.w('[HITL] Ignored an invalid pairing link: $e');
-      return;
+      return false;
     }
     // A link that launches the app can arrive while it is still unlocking or
     // loading the wallet. Wait for the navigator instead of dropping it.
@@ -118,34 +174,40 @@ class HitlWatchService {
     }
     if (context == null || !context.mounted) {
       _log.w('[HITL] Pairing link arrived but the app never became ready');
-      return;
+      return false;
     }
     try {
       GoRouter.of(context).push('/hitl/pair', extra: HitlPairingArgs(uri, preview));
       _log.i('[HITL] Showing pairing confirmation');
+      return true;
     } catch (e) {
       _log.e('[HITL] Could not open pairing confirmation: $e');
+      return false;
     }
   }
 
   /// Called after the user confirmed the check code and authenticated.
-  /// Returns the code the operator must see in their terminal.
-  ///
-  /// Every pairing gets fresh keys, so two agents (or the relay) can't link
-  /// this phone across pairings, and an old agent's key is useless here.
-  Future<String> completePairing(String uri) async {
-    final keys = await rust_engine.hitlGeneratePhoneKeys();
-    final pairingJson = await rust_engine.hitlCompletePairing(
-        uri: uri, keysHex: keys, stateDir: await _dir(), useTor: _useTor);
-    final code = await rust_engine.hitlPairedCode(pairingJson: pairingJson, keysHex: keys);
+  /// Returns the code to compare with the computer. Nothing is stored and the
+  /// current pairing stays in use until [finishPairing] succeeds.
+  Future<rust_engine.HitlStagedPairing> beginPairing(String uri) async =>
+      rust_engine.hitlBeginPairing(uri: uri, stateDir: await _dir(), useTor: _useTor);
+
+  /// Look once whether the owner confirmed on the computer. True once paired.
+  Future<bool> finishPairing(rust_engine.HitlStagedPairing staged) async {
+    final pairing = await rust_engine.hitlFinishPairing(
+        stagedJson: staged.stagedJson, stateDir: await _dir(), useTor: _useTor);
+    if (pairing == null) return false;
     final old = _pairingJson;
-    await _storage.write(key: _keysKey, value: keys);
-    await _storage.write(key: _pairingKey, value: pairingJson);
-    _pairingJson = pairingJson;
-    _agentName = _readAgentName(pairingJson);
+    await _storage.write(key: _pairingKey, value: pairing);
+    _pairingJson = pairing;
+    await _openPairing();
     _pairedAt = DateTime.now().millisecondsSinceEpoch ~/ 1000;
     final prefs = await SharedPreferences.getInstance();
     await prefs.setInt(_pairedAtPref, _pairedAt!);
+    await prefs.remove(_pairAgainPref);
+    await prefs.remove(_pushRefreshedPref);
+    _pairAgain = false;
+    problem.value = null;
     paired.value = true;
     _shownIds.clear();
     if (old != null) {
@@ -155,7 +217,9 @@ class HitlWatchService {
     }
     _log.i('[HITL] Paired with an agent');
     start();
-    return code;
+    // The computer waits a moment to learn how to wake this phone.
+    if (!pushSupported || push.value) unawaited(_tellAgentHowToWake());
+    return true;
   }
 
   Future<void> unpair() async {
@@ -164,10 +228,12 @@ class HitlWatchService {
     _pairingJson = null;
     _agentName = null;
     _pairedAt = null;
-    paired.value = false;
+    problem.value = null;
+    otherNetwork.value = null;
     await _storage.delete(key: _pairingKey);
+    paired.value = false;
     (await SharedPreferences.getInstance()).remove(_pairedAtPref);
-    if (_pushOn) {
+    if (push.value) {
       await _setPushPref(false);
       unawaited(_push.invokeMethod('unregister').catchError((_) {}));
     }
@@ -183,9 +249,19 @@ class HitlWatchService {
 
   void start() {
     if (_pairingJson == null || _timer != null) return;
-    _timer = Timer.periodic(const Duration(seconds: 5), (_) => poll());
+    _scheduleNext();
     poll();
   }
+
+  /// Uneven gaps, so the rhythm of checks does not mark this phone.
+  void _scheduleNext() {
+    _timer = Timer(Duration(milliseconds: 4000 + _random.nextInt(3000)), () {
+      _scheduleNext();
+      poll();
+    });
+  }
+
+  static final _random = Random.secure();
 
   void stop() {
     _timer?.cancel();
@@ -194,11 +270,10 @@ class HitlWatchService {
 
   void onAppResumed() {
     // Requests closed without a decision come back when the app returns.
-    // Answered ones are gone from the relay, so they never reappear.
-    _shownIds.retainAll(_openIds);
+    _shownIds.removeWhere((id) => id != _openId);
     if (_pairingJson != null) {
       poll();
-      unawaited(_refreshPushIfDue());
+      unawaited(_refreshWakeIfDue());
     }
   }
 
@@ -214,17 +289,15 @@ class HitlWatchService {
   }
 
   Future<void> _setPushPref(bool on) async {
-    _pushOn = on;
+    push.value = on;
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_pushPref, on);
     if (!on) await prefs.remove(_pushRefreshedPref);
   }
 
-  /// Ask iOS for permission and register this device for wake-ups on the
-  /// coming week's mailboxes.
+  /// Ask iOS for permission, then tell the agent how to wake this phone.
   Future<PushResult> enablePush() async {
-    final pairing = _pairingJson;
-    if (pairing == null || !pushSupported) return PushResult.failed;
+    if (_pairingJson == null || !pushSupported) return PushResult.failed;
     final String? token;
     try {
       token = await _push.invokeMethod<String>('register');
@@ -232,79 +305,110 @@ class HitlWatchService {
       return e.code == 'denied' ? PushResult.denied : PushResult.failed;
     }
     if (token == null) return PushResult.failed;
-    final sandbox = await _push.invokeMethod<bool>('isSandbox') ?? false;
-    await rust_engine.hitlSetPush(
-        pairingJson: pairing, apnsToken: token, sandbox: sandbox, stateDir: await _dir(), useTor: _useTor);
+    await _sendWake(token);
     await _setPushPref(true);
-    await _markPushRefreshed();
+    await _markWakeSent();
     _log.i('[HITL] Notifications on');
     return PushResult.on;
+  }
+
+  Future<void> _sendWake(String? token) async {
+    final pairing = _pairingJson;
+    if (pairing == null) return;
+    final sandbox = token != null && (await _push.invokeMethod<bool>('isSandbox') ?? false);
+    await rust_engine.hitlSetWake(
+        pairingJson: pairing, apnsToken: token, sandbox: sandbox, stateDir: await _dir(), useTor: _useTor);
+  }
+
+  /// The owner chose no notifications while pairing.
+  Future<void> declinePush() => _tellAgentHowToWake();
+
+  Future<void> _tellAgentHowToWake() async {
+    try {
+      if (push.value) {
+        await enablePush();
+      } else {
+        await _sendWake(null);
+        await _markWakeSent();
+      }
+    } catch (_) {
+      _log.w('[HITL] Could not send the notification setting');
+    }
   }
 
   /// iOS only asks once; after a refusal the switch lives in Settings.
   Future<void> openNotificationSettings() => _push.invokeMethod('openSettings');
 
   Future<void> disablePush() async {
-    final pairing = _pairingJson;
     await _setPushPref(false);
     unawaited(_push.invokeMethod('unregister').catchError((_) {}));
-    if (pairing != null) {
-      try {
-        await rust_engine.hitlSetPush(
-            pairingJson: pairing, apnsToken: null, sandbox: false, stateDir: await _dir(), useTor: _useTor);
-      } catch (_) {
-        // Tokens on unused mailboxes expire with them.
-      }
-    }
+    await _tellAgentHowToWake();
     _log.i('[HITL] Notifications off');
   }
 
   int get _today => DateTime.now().toUtc().millisecondsSinceEpoch ~/ 86400000;
 
-  Future<void> _markPushRefreshed() async {
+  Future<void> _markWakeSent() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setInt(_pushRefreshedPref, _today);
   }
 
-  /// Push covers a rolling week of mailboxes; extend it once a day.
-  Future<void> _refreshPushIfDue() async {
-    if (!_pushOn || _pairingJson == null) return;
+  /// Apple can replace the token, and the agent may have missed the last note:
+  /// repeat it once a day, in the mailbox this phone checks anyway.
+  Future<void> _refreshWakeIfDue() async {
+    if (!pushSupported || _pairingJson == null) return;
     final prefs = await SharedPreferences.getInstance();
     if (prefs.getInt(_pushRefreshedPref) == _today) return;
-    try {
-      await enablePush();
-    } catch (_) {
-      _log.w('[HITL] Could not refresh notifications');
-    }
+    await _tellAgentHowToWake();
   }
 
   Future<void> poll() async {
-    final pairing = _pairingJson;
-    if (_polling || pairing == null) return;
+    if (_polling || _pairingJson == null) return;
     _polling = true;
+    String? pairing;
     try {
-      final keys = await _storage.read(key: _keysKey);
-      if (keys == null) return;
       // Startup replaces the whole screen stack when it lands on the wallet;
       // wait for that, or an approval shown now would be wiped.
       if (!_appReady()) return;
+      final checked = _keysCheckedAt;
+      if (checked == null || DateTime.now().difference(checked).abs() > const Duration(minutes: 10)) {
+        await _openPairing();
+      }
+      pairing = _pairingJson;
+      if (pairing == null) return;
       final requests = await rust_engine.hitlFetchRequests(
-          pairingJson: pairing, keysHex: keys, stateDir: await _dir(), useTor: _useTor);
+          pairingJson: pairing, stateDir: await _dir(), useTor: _useTor);
+      if (!identical(pairing, _pairingJson)) return;
+      problem.value = null;
+      final open = _openId;
+      if (open != null) {
+        if (!requests.any((r) => r.approvalId == open)) withdrawn.value = open;
+        return;
+      }
+      _noteOtherNetwork(requests);
       for (final r in requests) {
-        if (!claimHitlRequestForDisplay(
-            approvalId: r.approvalId,
-            requestNetwork: r.network,
-            testnet: isTestnet,
-            shownIds: _shownIds)) continue;
+        if (_answered.contains(r.approvalId) ||
+            !claimHitlRequestForDisplay(
+                approvalId: r.approvalId,
+                requestNetwork: r.network,
+                testnet: isTestnet,
+                shownIds: _shownIds)) continue;
         _log.i('[HITL] Approval request received');
         _showApproval(r);
+        break;
       }
     } catch (e) {
-      if (e.toString().contains('unpaired')) {
-        // The agent closed the channel; stop asking a relay that will never answer.
+      // About a pairing that was replaced while we waited for the relay.
+      if (pairing != null && !identical(pairing, _pairingJson)) return;
+      final text = e.toString();
+      if (text.contains('This agent was unpaired')) {
+        // Proven by the agent, so there is nothing left to ask for.
         _log.i('[HITL] Agent unpaired; clearing local pairing');
         await unpair();
       } else {
+        if (text.contains('without proof') || text.contains('clock') || text.contains('Pair your agent again')) {
+          problem.value = hitlMessage(e);
+        }
         _log.w('[HITL] Poll failed');
       }
     } finally {
@@ -317,19 +421,37 @@ class HitlWatchService {
   Future<void> submitDecision(rust_engine.HitlRequest request,
       {required bool approved}) async {
     final pairing = _pairingJson;
-    final keys = await _storage.read(key: _keysKey);
-    if (pairing == null || keys == null) {
-      throw StateError('No agent is paired');
-    }
+    if (pairing == null) throw StateError('No agent is paired');
     await rust_engine.hitlSubmitDecision(
       pairingJson: pairing,
-      keysHex: keys,
       requestJson: request.requestJson,
       approved: approved,
       stateDir: await _dir(),
       useTor: _useTor,
     );
-    _log.i('[HITL] Decision sent (approved=$approved)');
+    _answered.add(request.approvalId);
+    if (_answered.length > 50) _answered.removeAt(0);
+    await (await SharedPreferences.getInstance()).setStringList(_answeredPref, _answered);
+    _log.i('[HITL] Decision sent');
+  }
+
+  /// Without this, a held request looks like an agent that never asked.
+  void _noteOtherNetwork(List<rust_engine.HitlRequest> requests) {
+    final held = requests
+        .where((r) => !_answered.contains(r.approvalId) && r.network != (isTestnet ? 'test' : 'main'))
+        .toList();
+    otherNetwork.value =
+        held.isEmpty ? null : hitlOtherNetworkMessage(_agentName ?? 'Your agent', testnet: isTestnet);
+    if (held.isEmpty) return;
+    var isNew = false;
+    for (final r in held) {
+      if (_announcedIds.add(r.approvalId)) isNew = true;
+    }
+    final context = rootNavigatorKey.currentContext;
+    if (!isNew || context == null || !context.mounted) return;
+    _log.i('[HITL] Request for the other network held');
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(content: Text(otherNetwork.value!), duration: const Duration(seconds: 10)));
   }
 
   bool _appReady() {
@@ -342,12 +464,27 @@ class HitlWatchService {
   void _showApproval(rust_engine.HitlRequest request) {
     final context = rootNavigatorKey.currentContext;
     if (context == null || !context.mounted) return;
-    if (!_openIds.add(request.approvalId)) return;
+    _openId = request.approvalId;
     GoRouter.of(context).push('/hitl/approve', extra: request);
   }
 
   /// Called by the approval screen when it goes away, answered or not.
-  void approvalClosed(String approvalId) => _openIds.remove(approvalId);
+  /// The next waiting request, if any, is then shown.
+  void approvalClosed(String approvalId) {
+    if (_openId != approvalId) return;
+    _openId = null;
+    unawaited(poll());
+  }
+}
+
+/// What went wrong in words for the owner. The engine's own sentences are
+/// written for them; anything technical becomes [fallback].
+String hitlMessage(Object error,
+    {String fallback = 'Couldn’t reach your agent. Check your connection and try again.'}) {
+  final text = error.toString().split('\n').first.replaceFirst(RegExp(r'^AnyhowException\('), '').trim();
+  final sentence = text.endsWith(')') && !text.contains('(') ? text.substring(0, text.length - 1) : text;
+  const ours = ['This ', 'Your ', 'The clocks', 'The pairing code', 'The relay is busy', 'The relay closed', 'Pair your agent'];
+  return ours.any(sentence.startsWith) ? sentence.replaceAll('`', '') : fallback;
 }
 
 enum PushResult { on, denied, failed }
@@ -357,6 +494,12 @@ class HitlPairingArgs {
   final rust_engine.HitlPairingPreview preview;
   HitlPairingArgs(this.uri, this.preview);
 }
+
+/// Tells the owner that a request is waiting on the network the app is not on.
+@visibleForTesting
+String hitlOtherNetworkMessage(String agent, {required bool testnet}) => testnet
+    ? '$agent is asking for a mainnet payment. Turn off Testnet Mode in More to see it.'
+    : '$agent is asking for a testnet payment. Turn on Testnet Mode in More to see it.';
 
 /// Whether a fetched approval request should be shown now, marking it shown.
 ///

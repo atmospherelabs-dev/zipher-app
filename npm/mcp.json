@@ -39,10 +39,6 @@
       "description": "Sign and broadcast a proposed transaction"
     },
     {
-      "name": "get_pending_approval",
-      "description": "Check if a transaction is awaiting human approval"
-    },
-    {
       "name": "pay_url",
       "description": "Pay an x402/MPP paywall — auto-detects protocol, pays, returns response"
     },

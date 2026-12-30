@@ -77,7 +77,7 @@ actually detected; the panel does not predict undiscovered transfers.
   it never signs automatically. Unsupported parameters, multiple payments and
   wrong-network URI schemes are rejected. While adding a contact, scanning supplies
   the address for the selected chain. Back/cancel reliably returns to the chat.
-- **More:** contacts, preferences, about, pool migration, recovery, shared wallets,
+- **More:** contacts, preferences, about, pool migration, recovery,
   diagnostics/network selection and backup remain. Duplicate Action/Activity/Memos
   links, promotional badges and the old app-reset entry were removed.
 

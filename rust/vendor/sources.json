@@ -135,11 +135,6 @@
       "sha256": "eaec940e59f4e25656ea7aea3a00f4bf3c6053390ec451cd606f61f52aa9ccbc"
     },
     {
-      "crate": "zakura-reddsa-frost",
-      "version": "7.0.0",
-      "sha256": "a874ae94c6f4e5494b067f2016ac38d980bddec29bb7e31210280a8ac3e9dcb9"
-    },
-    {
       "crate": "zakura-redjubjub",
       "version": "7.0.0",
       "sha256": "34001a88d1ad5cc2a2748bbdffcf101a80ae13885e379c31255e665798da2dfe"

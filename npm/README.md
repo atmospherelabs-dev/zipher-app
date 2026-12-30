@@ -62,6 +62,9 @@ zipher swap execute --to USDC --chain base --amount 1000000 --recipient <address
 
 # Merge many small notes, so that larger payments fit in one transaction
 zipher consolidate
+
+# Ask your phone before payments made through the MCP server
+zipher pair
 ```
 
 ## MCP server
@@ -93,7 +96,7 @@ The MCP server reads the wallet from the encrypted OWS vault created by `zipher 
 | `wallet_status` / `get_balance` / `sync_status` | Balance, sync height and lock state |
 | `wallet_lock` | Clear the seed from memory. The agent cannot unlock it again |
 | `propose_send` / `confirm_send` | Create a payment that fits the policy, then sign and send it |
-| `get_pending_approval` / `hitl_status` | See whether a payment waits for approval, and whether a phone is paired |
+| `hitl_status` | See whether a phone is paired |
 | `pay_url` / `pay_x402` | Pay an x402 or MPP paywall |
 | `pay_invoice` | Pay a CipherPay invoice or checkout link, once |
 | `session_open` / `session_request` / `session_close` | Prepaid sessions |
@@ -108,7 +111,7 @@ An agent cannot change the spending policy through MCP. Use `zipher policy` your
 - **Encrypted vault** — seed phrase encrypted at rest (OWS standard)
 - **Process hardening** — core dumps disabled, ptrace blocked
 - **Spending policies** — per-transaction limits, daily caps, address allowlists
-- **Phone approval** — payments above the threshold need your approval on a paired phone, and are refused without one. Pairing changes in the next release: `zipher pair` in 0.4 does not work with the current relay, so until then these payments are refused
+- **Phone approval** — with a paired Zipher phone, every `propose_send` and `pay_invoice` waits for your approval there. Paywalls, swaps and sessions cannot ask your phone, so they are refused while one is paired. To let payments up to `approval_threshold` through without asking, run `zipher policy set --field approve_every_payment --value false`. Without a paired phone, payments above the threshold are refused
 - **Audit logging** — every agent action logged with timestamps
 - **Lock/unlock** — seed cleared from memory when wallet is locked
 
@@ -120,10 +123,11 @@ Default policy (created by `zipher wallet init`):
 max_per_tx = 1000000      # 0.01 ZEC per transaction
 daily_limit = 10000000     # 0.1 ZEC per day
 approval_threshold = 5000000  # 0.05 ZEC requires human approval
+approve_every_payment = true  # with a paired phone, ask it every time
 allowlist = []             # Empty = any address allowed
 ```
 
-With these defaults the per-transaction limit is below the approval threshold, so larger payments are refused rather than sent to your phone. Once your phone is paired (next release), raise the limit to be asked instead:
+The limits are checked before your phone is asked, so a payment above `max_per_tx` is refused without asking. To approve larger payments on your phone, raise the limits:
 
 ```bash
 zipher policy set --field max_per_tx --value 10000000

@@ -1,14 +1,17 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:gap/gap.dart';
 
 import '../../services/hitl_watch_service.dart';
+import '../../src/rust/api/engine_api.dart' as rust_engine;
 import '../../zipher_theme.dart';
 import '../utils.dart';
 import 'hitl_widgets.dart';
 
 /// Confirms a pairing code before this phone starts approving an agent's
-/// larger payments. The code must match what `zipher pair` shows, so a link
+/// payments. The code must match what `zipher pair` shows, so a link
 /// from anywhere else can't pair silently.
 class HitlPairPage extends StatefulWidget {
   final HitlPairingArgs args;
@@ -27,6 +30,15 @@ class _HitlPairPageState extends State<HitlPairPage> {
   bool _askPush = false;
   /// Set once the phone answered: the operator confirms it in the terminal.
   late String? _pairedCode = widget.debugPairedCode;
+  /// Not in use, and not stored, until the computer confirms.
+  rust_engine.HitlStagedPairing? _staged;
+  Timer? _wait;
+
+  @override
+  void dispose() {
+    _wait?.cancel();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -56,7 +68,7 @@ class _HitlPairPageState extends State<HitlPairPage> {
                   icon: Icons.check_rounded,
                   color: ZipherColors.green,
                   title: 'Paired',
-                  subtitle: 'Larger payments from ${widget.args.preview.agentName} will ask you here first.',
+                  subtitle: 'Payments from ${widget.args.preview.agentName} will ask you here first.',
                 )
               : _confirm(),
         ),
@@ -79,13 +91,13 @@ class _HitlPairPageState extends State<HitlPairPage> {
             textAlign: TextAlign.center,
             style: const TextStyle(color: ZipherColors.text90, fontSize: 20, fontWeight: FontWeight.w700)),
         const Gap(6),
-        const Text('wants to ask you before it makes larger payments.',
+        const Text('wants to ask you before it makes payments.',
             textAlign: TextAlign.center, style: TextStyle(color: ZipherColors.text60, fontSize: 15, height: 1.4)),
         const Gap(ZipherSpacing.xl),
         HitlCard(
           padding: const EdgeInsets.symmetric(vertical: ZipherSpacing.lg, horizontal: ZipherSpacing.md),
           child: Column(children: [
-            const Text('Pairing code',
+            const Text('Is this your computer?',
                 style: TextStyle(color: ZipherColors.text40, fontSize: 13, fontWeight: FontWeight.w500)),
             const Gap(ZipherSpacing.sm),
             Text('${code.substring(0, 3)} ${code.substring(3)}',
@@ -97,13 +109,18 @@ class _HitlPairPageState extends State<HitlPairPage> {
                     fontFamilyFallback: hitlMonoFallback,
                     letterSpacing: 2)),
             const Gap(ZipherSpacing.sm),
-            const Text('Make sure this matches the code on your computer.',
+            const Text('Your computer shows the same check code.',
                 textAlign: TextAlign.center, style: TextStyle(color: ZipherColors.text60, fontSize: 14)),
           ]),
         ),
         const Gap(ZipherSpacing.lg),
+        if (!p.defaultRelay) ...[
+          HitlNotice(text: 'This agent uses its own relay: ${p.relayHost}. Go on only if you set it up.'),
+          const Gap(ZipherSpacing.md),
+        ],
         _point(Icons.lock_rounded, 'End-to-end encrypted. Only this phone can read requests.'),
-        _point(Icons.verified_user_rounded, 'Your agent can’t send above its limit without your Face ID.'),
+        _point(Icons.verified_user_rounded, 'You approve each payment here, unless you change that on your computer.'),
+        if (p.defaultRelay) _point(Icons.route_rounded, 'Requests travel through ${p.relayHost}, which can’t read them.'),
         if (replacing)
           _point(Icons.swap_horiz_rounded,
               'Replaces ${HitlWatchService.instance.agentName ?? 'your current agent'}. It will no longer be able to ask you.'),
@@ -155,34 +172,62 @@ class _HitlPairPageState extends State<HitlPairPage> {
     );
     if (!ok || !mounted) return;
     setState(() => _busy = true);
-    String? error;
-    String? code;
+    final rust_engine.HitlStagedPairing staged;
     try {
-      code = await HitlWatchService.instance.completePairing(widget.args.uri);
+      staged = await HitlWatchService.instance.beginPairing(widget.args.uri);
     } catch (e) {
-      error = e.toString();
-    }
-    if (!mounted) return;
-    if (error != null) {
-      HapticFeedback.heavyImpact();
-      setState(() => _busy = false);
-      final msg = error.contains('expired')
-          ? 'This code expired. Run `zipher pair` again on your computer.'
-          : error.contains('already used')
-              ? 'This code was already used. Run `zipher pair` again.'
-              : 'Couldn’t pair. Check your connection and try again.';
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+      _failed(e);
       return;
     }
+    if (!mounted) return;
     HapticFeedback.mediumImpact();
     setState(() {
       _busy = false;
-      _pairedCode = code;
+      _staged = staged;
+      _pairedCode = staged.code;
     });
+    _checkSoon();
   }
 
-  /// The last step happens on the computer: the operator types "y" only if
-  /// it shows this same code. If someone else scanned the pairing code first,
+  void _checkSoon() => _wait = Timer(const Duration(seconds: 2), _check);
+
+  /// Wait for the owner to confirm on the computer.
+  Future<void> _check() async {
+    final staged = _staged;
+    if (staged == null || !mounted) return;
+    try {
+      if (!await HitlWatchService.instance.finishPairing(staged)) {
+        _checkSoon();
+        return;
+      }
+    } catch (e) {
+      final message = hitlMessage(e, fallback: '');
+      // A dropped connection: the computer's answer is still there.
+      if (message.isEmpty) {
+        _checkSoon();
+      } else {
+        _failed(e);
+      }
+      return;
+    }
+    _staged = null;
+    if (mounted) await _afterConfirm();
+  }
+
+  void _failed(Object e) {
+    if (!mounted) return;
+    HapticFeedback.heavyImpact();
+    setState(() {
+      _busy = false;
+      _staged = null;
+      _pairedCode = null;
+    });
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(hitlMessage(e, fallback: 'Couldn’t pair. Check your connection and try again.'))));
+  }
+
+  /// The last step happens on the computer: this phone shows the code and
+  /// the operator types it there. If someone else scanned the pairing code first,
   /// the codes differ and the agent refuses that phone.
   Widget _confirmOnComputer(String code) {
     return Column(
@@ -199,7 +244,7 @@ class _HitlPairPageState extends State<HitlPairPage> {
                   textAlign: TextAlign.center,
                   style: TextStyle(color: ZipherColors.text90, fontSize: 20, fontWeight: FontWeight.w700)),
               const Gap(6),
-              const Text('Your terminal is asking whether this phone shows the same code.',
+              const Text('Type this code in the terminal where you ran zipher pair.',
                   textAlign: TextAlign.center,
                   style: TextStyle(color: ZipherColors.text60, fontSize: 15, height: 1.4)),
               const Gap(ZipherSpacing.xl),
@@ -215,7 +260,7 @@ class _HitlPairPageState extends State<HitlPairPage> {
                           fontFamilyFallback: hitlMonoFallback,
                           letterSpacing: 2)),
                   const Gap(ZipherSpacing.sm),
-                  const Text('Type y only if your computer shows this code.',
+                  const Text('If your computer doesn’t accept it, someone else is trying to pair. Cancel and start again.',
                       textAlign: TextAlign.center, style: TextStyle(color: ZipherColors.text60, fontSize: 14)),
                 ]),
               ),
@@ -225,7 +270,18 @@ class _HitlPairPageState extends State<HitlPairPage> {
         Padding(
           padding: const EdgeInsets.fromLTRB(
               ZipherColors.pagePadding, ZipherSpacing.smMd, ZipherColors.pagePadding, ZipherSpacing.sm),
-          child: ZipherWidgets.gradientButton(label: 'Done', onPressed: _afterConfirm),
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            const Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+              SizedBox(
+                  width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: ZipherColors.text60)),
+              Gap(ZipherSpacing.smMd),
+              Flexible(
+                  child: Text('Waiting for your computer…',
+                      style: TextStyle(color: ZipherColors.text60, fontSize: 15))),
+            ]),
+            const Gap(ZipherSpacing.md),
+            ZipherWidgets.ghostButton(label: 'Cancel', onPressed: () => hitlCloseSelf(context)),
+          ]),
         ),
       ],
     );

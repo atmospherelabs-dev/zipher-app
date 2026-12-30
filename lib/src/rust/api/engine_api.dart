@@ -7,8 +7,8 @@ import '../frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'wallet.dart';
 
-// These functions are ignored because they are not marked as `pub`: `auto_state_to_status`, `packages_from_map`, `packages_to_map`, `report_to_ffi`, `to_network`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`
+// These functions are ignored because they are not marked as `pub`: `auto_state_to_status`, `report_to_ffi`, `to_network`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`
 
 /// Create a new wallet. Returns the 24-word seed phrase.
 Future<String> engineCreateWallet(
@@ -249,141 +249,6 @@ Future<ProposalResult> engineProposeSend(
         memo: memo,
         isMax: isMax,
         priority: priority);
-
-/// Create a proved PCZT from the pending proposal.
-///
-/// This consumes the same pending proposal created by [`engine_propose_send`],
-/// but stops before signing so a hardware signer or FROST ceremony can add
-/// spend authorization signatures.
-Future<Uint8List> engineCreatePczt() =>
-    RustLib.instance.api.crateApiEngineApiEngineCreatePczt();
-
-/// Create a proved PCZT for transparent -> shielded funds.
-Future<Uint8List> engineCreateShieldPczt() =>
-    RustLib.instance.api.crateApiEngineApiEngineCreateShieldPczt();
-
-/// Store a fully signed PCZT back into the wallet DB and return the txid.
-Future<String> engineStoreSignedPczt({required List<int> signedPcztBytes}) =>
-    RustLib.instance.api.crateApiEngineApiEngineStoreSignedPczt(
-        signedPcztBytes: signedPcztBytes);
-
-Future<EngineFrostDkgRound1Result> engineFrostDkgInit(
-        {required int participantId,
-        required int maxSigners,
-        required int minSigners}) =>
-    RustLib.instance.api.crateApiEngineApiEngineFrostDkgInit(
-        participantId: participantId,
-        maxSigners: maxSigners,
-        minSigners: minSigners);
-
-Future<EngineFrostDkgRound2Result> engineFrostDkgRound2(
-        {required String secretPackage,
-        required List<EngineFrostParticipantPackage> round1Packages}) =>
-    RustLib.instance.api.crateApiEngineApiEngineFrostDkgRound2(
-        secretPackage: secretPackage, round1Packages: round1Packages);
-
-Future<EngineFrostDkgCompleteResult> engineFrostDkgRound3(
-        {required String secretPackage,
-        required List<EngineFrostParticipantPackage> round1Packages,
-        required List<EngineFrostParticipantPackage> round2Packages}) =>
-    RustLib.instance.api.crateApiEngineApiEngineFrostDkgRound3(
-        secretPackage: secretPackage,
-        round1Packages: round1Packages,
-        round2Packages: round2Packages);
-
-Future<EngineFrostSigningRound1Result> engineFrostSignRound1(
-        {required String keyPackage}) =>
-    RustLib.instance.api
-        .crateApiEngineApiEngineFrostSignRound1(keyPackage: keyPackage);
-
-Future<String> engineFrostCreateSigningPackage(
-        {required String messageHex,
-        required List<EngineFrostParticipantPackage> commitments}) =>
-    RustLib.instance.api.crateApiEngineApiEngineFrostCreateSigningPackage(
-        messageHex: messageHex, commitments: commitments);
-
-Future<EngineFrostRandomizerResult> engineFrostCreateRandomizer(
-        {required String publicKeyPackage}) =>
-    RustLib.instance.api.crateApiEngineApiEngineFrostCreateRandomizer(
-        publicKeyPackage: publicKeyPackage);
-
-/// Sign using the scalar randomizer exchanged over the encrypted signing channel.
-Future<String> engineFrostSignRound2(
-        {required String signingPackage,
-        required String signingNonces,
-        required String keyPackage,
-        required String randomizerHex}) =>
-    RustLib.instance.api.crateApiEngineApiEngineFrostSignRound2(
-        signingPackage: signingPackage,
-        signingNonces: signingNonces,
-        keyPackage: keyPackage,
-        randomizerHex: randomizerHex);
-
-Future<EngineFrostAggregateResult> engineFrostAggregate(
-        {required String signingPackage,
-        required List<EngineFrostParticipantPackage> signatureShares,
-        required String publicKeyPackage,
-        required String randomizerHex}) =>
-    RustLib.instance.api.crateApiEngineApiEngineFrostAggregate(
-        signingPackage: signingPackage,
-        signatureShares: signatureShares,
-        publicKeyPackage: publicKeyPackage,
-        randomizerHex: randomizerHex);
-
-Future<EngineFrostPcztSigningRequest> engineFrostPcztSigningRequest(
-        {required List<int> pcztBytes}) =>
-    RustLib.instance.api
-        .crateApiEngineApiEngineFrostPcztSigningRequest(pcztBytes: pcztBytes);
-
-Future<Uint8List> engineFrostPcztApplySignatures(
-        {required List<int> pcztBytes,
-        required List<EngineFrostActionSignature> orchardSignatures}) =>
-    RustLib.instance.api.crateApiEngineApiEngineFrostPcztApplySignatures(
-        pcztBytes: pcztBytes, orchardSignatures: orchardSignatures);
-
-Future<String> engineFrostDeriveUfvk({required String groupPublicKeyHex}) =>
-    RustLib.instance.api.crateApiEngineApiEngineFrostDeriveUfvk(
-        groupPublicKeyHex: groupPublicKeyHex);
-
-Future<String> engineFrostKeyRefresh(
-        {required String keyPackage, required int newSignerCount}) =>
-    RustLib.instance.api.crateApiEngineApiEngineFrostKeyRefresh(
-        keyPackage: keyPackage, newSignerCount: newSignerCount);
-
-Future<EngineFrostWalletView> engineFrostCreateViewFromGroupKey(
-        {required String groupPublicKeyHex, required ChainType chainType}) =>
-    RustLib.instance.api.crateApiEngineApiEngineFrostCreateViewFromGroupKey(
-        groupPublicKeyHex: groupPublicKeyHex, chainType: chainType);
-
-Future<EngineFrostRelayIdentity> engineFrostRelayGenerateIdentity() =>
-    RustLib.instance.api.crateApiEngineApiEngineFrostRelayGenerateIdentity();
-
-Future<EngineFrostRelayLoginProof> engineFrostRelaySignChallenge(
-        {required String privateKeyHex,
-        required String publicKeyHex,
-        required String challenge}) =>
-    RustLib.instance.api.crateApiEngineApiEngineFrostRelaySignChallenge(
-        privateKeyHex: privateKeyHex,
-        publicKeyHex: publicKeyHex,
-        challenge: challenge);
-
-Future<String> engineFrostRelayEncrypt(
-        {required String senderPrivateKeyHex,
-        required String recipientPublicKeyHex,
-        required String messageHex}) =>
-    RustLib.instance.api.crateApiEngineApiEngineFrostRelayEncrypt(
-        senderPrivateKeyHex: senderPrivateKeyHex,
-        recipientPublicKeyHex: recipientPublicKeyHex,
-        messageHex: messageHex);
-
-Future<String> engineFrostRelayDecrypt(
-        {required String recipientPrivateKeyHex,
-        required String senderPublicKeyHex,
-        required String encryptedHex}) =>
-    RustLib.instance.api.crateApiEngineApiEngineFrostRelayDecrypt(
-        recipientPrivateKeyHex: recipientPrivateKeyHex,
-        senderPublicKeyHex: senderPublicKeyHex,
-        encryptedHex: encryptedHex);
 
 /// Spendable Ironwood notes. Reads the wallet only, never the network.
 Future<int> engineSpendableNoteCount() =>
@@ -903,67 +768,59 @@ Future<void> engineIronwoodSdkCancel() =>
 Future<HitlPairingPreview> hitlPreviewPairing({required String uri}) =>
     RustLib.instance.api.crateApiEngineApiHitlPreviewPairing(uri: uri);
 
-/// New phone keys (hex). Store in secure storage.
-Future<String> hitlGeneratePhoneKeys() =>
-    RustLib.instance.api.crateApiEngineApiHitlGeneratePhoneKeys();
-
-/// Complete a pairing the user confirmed. Returns the pairing record (JSON,
-/// contains the phone's relay token) for secure storage.
-/// `state_dir` is the app documents directory (Tor state lives under it);
-/// `use_tor` routes relay traffic over Tor so the relay never sees the phone's IP.
-Future<String> hitlCompletePairing(
+/// Answer a pairing code the user confirmed. Every pairing gets fresh keys.
+Future<HitlStagedPairing> hitlBeginPairing(
         {required String uri,
-        required String keysHex,
         required String stateDir,
         required bool useTor}) =>
-    RustLib.instance.api.crateApiEngineApiHitlCompletePairing(
-        uri: uri, keysHex: keysHex, stateDir: stateDir, useTor: useTor);
+    RustLib.instance.api.crateApiEngineApiHitlBeginPairing(
+        uri: uri, stateDir: stateDir, useTor: useTor);
 
-/// Six-digit code the phone shows after pairing. `zipher pair` asks the
-/// operator to confirm their terminal shows the same one, which catches
-/// someone else's phone answering a leaked pairing code.
-Future<String> hitlPairedCode(
-        {required String pairingJson, required String keysHex}) =>
-    RustLib.instance.api.crateApiEngineApiHitlPairedCode(
-        pairingJson: pairingJson, keysHex: keysHex);
+/// Look once for the operator's answer. Returns the pairing to store when
+/// they confirmed, `None` while they have not answered, an error if refused.
+Future<String?> hitlFinishPairing(
+        {required String stagedJson,
+        required String stateDir,
+        required bool useTor}) =>
+    RustLib.instance.api.crateApiEngineApiHitlFinishPairing(
+        stagedJson: stagedJson, stateDir: stateDir, useTor: useTor);
+
+/// Read a stored pairing. Fails if it is from an older version.
+Future<HitlPairingInfo> hitlOpenPairing({required String pairingJson}) =>
+    RustLib.instance.api
+        .crateApiEngineApiHitlOpenPairing(pairingJson: pairingJson);
 
 Future<List<HitlRequest>> hitlFetchRequests(
         {required String pairingJson,
-        required String keysHex,
         required String stateDir,
         required bool useTor}) =>
     RustLib.instance.api.crateApiEngineApiHitlFetchRequests(
-        pairingJson: pairingJson,
-        keysHex: keysHex,
-        stateDir: stateDir,
-        useTor: useTor);
+        pairingJson: pairingJson, stateDir: stateDir, useTor: useTor);
 
 /// Sign and send the user's decision. Call only after the user reviewed the
 /// full request and passed the app's auth barrier.
 Future<void> hitlSubmitDecision(
         {required String pairingJson,
-        required String keysHex,
         required String requestJson,
         required bool approved,
         required String stateDir,
         required bool useTor}) =>
     RustLib.instance.api.crateApiEngineApiHitlSubmitDecision(
         pairingJson: pairingJson,
-        keysHex: keysHex,
         requestJson: requestJson,
         approved: approved,
         stateDir: stateDir,
         useTor: useTor);
 
-/// Register (or, with `apns_token` None, clear) content-free wake-up pushes
-/// for today's and the coming week's mailboxes.
-Future<void> hitlSetPush(
+/// Tell the agent, encrypted, where to send wake-ups; `apns_token` None means
+/// no wake-ups.
+Future<void> hitlSetWake(
         {required String pairingJson,
         String? apnsToken,
         required bool sandbox,
         required String stateDir,
         required bool useTor}) =>
-    RustLib.instance.api.crateApiEngineApiHitlSetPush(
+    RustLib.instance.api.crateApiEngineApiHitlSetWake(
         pairingJson: pairingJson,
         apnsToken: apnsToken,
         sandbox: sandbox,
@@ -1232,313 +1089,6 @@ class EngineEncryptedShare {
           c1 == other.c1 &&
           c2 == other.c2 &&
           shareIndex == other.shareIndex;
-}
-
-class EngineFrostActionSignature {
-  final int actionIndex;
-  final String signatureHex;
-
-  const EngineFrostActionSignature({
-    required this.actionIndex,
-    required this.signatureHex,
-  });
-
-  @override
-  int get hashCode => actionIndex.hashCode ^ signatureHex.hashCode;
-
-  @override
-  bool operator ==(Object other) =>
-      identical(this, other) ||
-      other is EngineFrostActionSignature &&
-          runtimeType == other.runtimeType &&
-          actionIndex == other.actionIndex &&
-          signatureHex == other.signatureHex;
-}
-
-class EngineFrostAggregateResult {
-  final String signatureHex;
-
-  const EngineFrostAggregateResult({
-    required this.signatureHex,
-  });
-
-  @override
-  int get hashCode => signatureHex.hashCode;
-
-  @override
-  bool operator ==(Object other) =>
-      identical(this, other) ||
-      other is EngineFrostAggregateResult &&
-          runtimeType == other.runtimeType &&
-          signatureHex == other.signatureHex;
-}
-
-class EngineFrostDkgCompleteResult {
-  final int participantId;
-  final String keyPackage;
-  final String publicKeyPackage;
-  final String groupPublicKeyHex;
-
-  const EngineFrostDkgCompleteResult({
-    required this.participantId,
-    required this.keyPackage,
-    required this.publicKeyPackage,
-    required this.groupPublicKeyHex,
-  });
-
-  @override
-  int get hashCode =>
-      participantId.hashCode ^
-      keyPackage.hashCode ^
-      publicKeyPackage.hashCode ^
-      groupPublicKeyHex.hashCode;
-
-  @override
-  bool operator ==(Object other) =>
-      identical(this, other) ||
-      other is EngineFrostDkgCompleteResult &&
-          runtimeType == other.runtimeType &&
-          participantId == other.participantId &&
-          keyPackage == other.keyPackage &&
-          publicKeyPackage == other.publicKeyPackage &&
-          groupPublicKeyHex == other.groupPublicKeyHex;
-}
-
-class EngineFrostDkgRound1Result {
-  final int participantId;
-  final String secretPackage;
-  final String round1Package;
-
-  const EngineFrostDkgRound1Result({
-    required this.participantId,
-    required this.secretPackage,
-    required this.round1Package,
-  });
-
-  @override
-  int get hashCode =>
-      participantId.hashCode ^ secretPackage.hashCode ^ round1Package.hashCode;
-
-  @override
-  bool operator ==(Object other) =>
-      identical(this, other) ||
-      other is EngineFrostDkgRound1Result &&
-          runtimeType == other.runtimeType &&
-          participantId == other.participantId &&
-          secretPackage == other.secretPackage &&
-          round1Package == other.round1Package;
-}
-
-class EngineFrostDkgRound2Result {
-  final String secretPackage;
-  final List<EngineFrostParticipantPackage> round2Packages;
-
-  const EngineFrostDkgRound2Result({
-    required this.secretPackage,
-    required this.round2Packages,
-  });
-
-  @override
-  int get hashCode => secretPackage.hashCode ^ round2Packages.hashCode;
-
-  @override
-  bool operator ==(Object other) =>
-      identical(this, other) ||
-      other is EngineFrostDkgRound2Result &&
-          runtimeType == other.runtimeType &&
-          secretPackage == other.secretPackage &&
-          round2Packages == other.round2Packages;
-}
-
-class EngineFrostParticipantPackage {
-  final int participantId;
-  final String package;
-
-  const EngineFrostParticipantPackage({
-    required this.participantId,
-    required this.package,
-  });
-
-  @override
-  int get hashCode => participantId.hashCode ^ package.hashCode;
-
-  @override
-  bool operator ==(Object other) =>
-      identical(this, other) ||
-      other is EngineFrostParticipantPackage &&
-          runtimeType == other.runtimeType &&
-          participantId == other.participantId &&
-          package == other.package;
-}
-
-class EngineFrostPcztActionRequest {
-  final int actionIndex;
-  final String sighashHex;
-  final String randomizerHex;
-  final String randomizerPointHex;
-
-  const EngineFrostPcztActionRequest({
-    required this.actionIndex,
-    required this.sighashHex,
-    required this.randomizerHex,
-    required this.randomizerPointHex,
-  });
-
-  @override
-  int get hashCode =>
-      actionIndex.hashCode ^
-      sighashHex.hashCode ^
-      randomizerHex.hashCode ^
-      randomizerPointHex.hashCode;
-
-  @override
-  bool operator ==(Object other) =>
-      identical(this, other) ||
-      other is EngineFrostPcztActionRequest &&
-          runtimeType == other.runtimeType &&
-          actionIndex == other.actionIndex &&
-          sighashHex == other.sighashHex &&
-          randomizerHex == other.randomizerHex &&
-          randomizerPointHex == other.randomizerPointHex;
-}
-
-class EngineFrostPcztSigningRequest {
-  final List<EngineFrostPcztActionRequest> orchardActions;
-
-  const EngineFrostPcztSigningRequest({
-    required this.orchardActions,
-  });
-
-  @override
-  int get hashCode => orchardActions.hashCode;
-
-  @override
-  bool operator ==(Object other) =>
-      identical(this, other) ||
-      other is EngineFrostPcztSigningRequest &&
-          runtimeType == other.runtimeType &&
-          orchardActions == other.orchardActions;
-}
-
-class EngineFrostRandomizerResult {
-  final String randomizerHex;
-  final String randomizerPointHex;
-
-  const EngineFrostRandomizerResult({
-    required this.randomizerHex,
-    required this.randomizerPointHex,
-  });
-
-  @override
-  int get hashCode => randomizerHex.hashCode ^ randomizerPointHex.hashCode;
-
-  @override
-  bool operator ==(Object other) =>
-      identical(this, other) ||
-      other is EngineFrostRandomizerResult &&
-          runtimeType == other.runtimeType &&
-          randomizerHex == other.randomizerHex &&
-          randomizerPointHex == other.randomizerPointHex;
-}
-
-class EngineFrostRelayIdentity {
-  final String privateKeyHex;
-  final String publicKeyHex;
-
-  const EngineFrostRelayIdentity({
-    required this.privateKeyHex,
-    required this.publicKeyHex,
-  });
-
-  @override
-  int get hashCode => privateKeyHex.hashCode ^ publicKeyHex.hashCode;
-
-  @override
-  bool operator ==(Object other) =>
-      identical(this, other) ||
-      other is EngineFrostRelayIdentity &&
-          runtimeType == other.runtimeType &&
-          privateKeyHex == other.privateKeyHex &&
-          publicKeyHex == other.publicKeyHex;
-}
-
-class EngineFrostRelayLoginProof {
-  final String pubkeyHex;
-  final String signatureHex;
-
-  const EngineFrostRelayLoginProof({
-    required this.pubkeyHex,
-    required this.signatureHex,
-  });
-
-  @override
-  int get hashCode => pubkeyHex.hashCode ^ signatureHex.hashCode;
-
-  @override
-  bool operator ==(Object other) =>
-      identical(this, other) ||
-      other is EngineFrostRelayLoginProof &&
-          runtimeType == other.runtimeType &&
-          pubkeyHex == other.pubkeyHex &&
-          signatureHex == other.signatureHex;
-}
-
-class EngineFrostSigningRound1Result {
-  final int participantId;
-  final String signingNonces;
-  final String signingCommitments;
-
-  const EngineFrostSigningRound1Result({
-    required this.participantId,
-    required this.signingNonces,
-    required this.signingCommitments,
-  });
-
-  @override
-  int get hashCode =>
-      participantId.hashCode ^
-      signingNonces.hashCode ^
-      signingCommitments.hashCode;
-
-  @override
-  bool operator ==(Object other) =>
-      identical(this, other) ||
-      other is EngineFrostSigningRound1Result &&
-          runtimeType == other.runtimeType &&
-          participantId == other.participantId &&
-          signingNonces == other.signingNonces &&
-          signingCommitments == other.signingCommitments;
-}
-
-class EngineFrostWalletView {
-  final String ufvk;
-  final String address;
-  final String groupPublicKeyHex;
-  final String orchardFvkHex;
-
-  const EngineFrostWalletView({
-    required this.ufvk,
-    required this.address,
-    required this.groupPublicKeyHex,
-    required this.orchardFvkHex,
-  });
-
-  @override
-  int get hashCode =>
-      ufvk.hashCode ^
-      address.hashCode ^
-      groupPublicKeyHex.hashCode ^
-      orchardFvkHex.hashCode;
-
-  @override
-  bool operator ==(Object other) =>
-      identical(this, other) ||
-      other is EngineFrostWalletView &&
-          runtimeType == other.runtimeType &&
-          ufvk == other.ufvk &&
-          address == other.address &&
-          groupPublicKeyHex == other.groupPublicKeyHex &&
-          orchardFvkHex == other.orchardFvkHex;
 }
 
 /// A minted, not yet funded gift. Persist `link` in secure storage before
@@ -2383,30 +1933,72 @@ class EvmSwapQuoteResult {
           tokenTransferProxy == other.tokenTransferProxy;
 }
 
+/// What the app shows about a stored pairing, and its next form.
+class HitlPairingInfo {
+  final String agentName;
+  final String relayHost;
+  final bool defaultRelay;
+
+  /// Set when keys of past days were erased: store this instead.
+  final String? updatedJson;
+
+  const HitlPairingInfo({
+    required this.agentName,
+    required this.relayHost,
+    required this.defaultRelay,
+    this.updatedJson,
+  });
+
+  @override
+  int get hashCode =>
+      agentName.hashCode ^
+      relayHost.hashCode ^
+      defaultRelay.hashCode ^
+      updatedJson.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is HitlPairingInfo &&
+          runtimeType == other.runtimeType &&
+          agentName == other.agentName &&
+          relayHost == other.relayHost &&
+          defaultRelay == other.defaultRelay &&
+          updatedJson == other.updatedJson;
+}
+
 /// Shown to the user before they confirm pairing with an agent.
 class HitlPairingPreview {
-  final String relayUrl;
+  final String relayHost;
+
+  /// False when the code points at a relay other than Zipher's own.
+  final bool defaultRelay;
   final String agentName;
 
   /// Must match the code printed by `zipher pair` on the agent.
   final String checkCode;
 
   const HitlPairingPreview({
-    required this.relayUrl,
+    required this.relayHost,
+    required this.defaultRelay,
     required this.agentName,
     required this.checkCode,
   });
 
   @override
   int get hashCode =>
-      relayUrl.hashCode ^ agentName.hashCode ^ checkCode.hashCode;
+      relayHost.hashCode ^
+      defaultRelay.hashCode ^
+      agentName.hashCode ^
+      checkCode.hashCode;
 
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
       other is HitlPairingPreview &&
           runtimeType == other.runtimeType &&
-          relayUrl == other.relayUrl &&
+          relayHost == other.relayHost &&
+          defaultRelay == other.defaultRelay &&
           agentName == other.agentName &&
           checkCode == other.checkCode;
 }
@@ -2416,11 +2008,27 @@ class HitlRequest {
   final String approvalId;
   final String network;
   final String address;
+
+  /// The amount and recipient will be visible to everyone.
+  final bool publicAddress;
   final BigInt amount;
   final BigInt fee;
+
+  /// Written by the agent.
   final String? memo;
+
+  /// Written by the agent.
   final String? contextId;
   final String tool;
+
+  /// Set when this pays an invoice the wallet read from the payment service.
+  final String? invoiceId;
+
+  /// Written by the shop.
+  final String? shop;
+
+  /// Written by the shop.
+  final String? item;
   final BigInt createdAt;
   final BigInt expiresAt;
 
@@ -2431,11 +2039,15 @@ class HitlRequest {
     required this.approvalId,
     required this.network,
     required this.address,
+    required this.publicAddress,
     required this.amount,
     required this.fee,
     this.memo,
     this.contextId,
     required this.tool,
+    this.invoiceId,
+    this.shop,
+    this.item,
     required this.createdAt,
     required this.expiresAt,
     required this.requestJson,
@@ -2446,11 +2058,15 @@ class HitlRequest {
       approvalId.hashCode ^
       network.hashCode ^
       address.hashCode ^
+      publicAddress.hashCode ^
       amount.hashCode ^
       fee.hashCode ^
       memo.hashCode ^
       contextId.hashCode ^
       tool.hashCode ^
+      invoiceId.hashCode ^
+      shop.hashCode ^
+      item.hashCode ^
       createdAt.hashCode ^
       expiresAt.hashCode ^
       requestJson.hashCode;
@@ -2463,14 +2079,43 @@ class HitlRequest {
           approvalId == other.approvalId &&
           network == other.network &&
           address == other.address &&
+          publicAddress == other.publicAddress &&
           amount == other.amount &&
           fee == other.fee &&
           memo == other.memo &&
           contextId == other.contextId &&
           tool == other.tool &&
+          invoiceId == other.invoiceId &&
+          shop == other.shop &&
+          item == other.item &&
           createdAt == other.createdAt &&
           expiresAt == other.expiresAt &&
           requestJson == other.requestJson;
+}
+
+/// A pairing waiting for the operator's answer on the computer.
+class HitlStagedPairing {
+  /// Six digits both screens must show.
+  final String code;
+
+  /// Pass to [`hitl_finish_pairing`].
+  final String stagedJson;
+
+  const HitlStagedPairing({
+    required this.code,
+    required this.stagedJson,
+  });
+
+  @override
+  int get hashCode => code.hashCode ^ stagedJson.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is HitlStagedPairing &&
+          runtimeType == other.runtimeType &&
+          code == other.code &&
+          stagedJson == other.stagedJson;
 }
 
 class IronwoodDenomGroup {

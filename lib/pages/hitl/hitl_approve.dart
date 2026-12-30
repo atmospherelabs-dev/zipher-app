@@ -10,7 +10,7 @@ import '../../zipher_theme.dart';
 import '../utils.dart';
 import 'hitl_widgets.dart';
 
-enum _Stage { review, sending, approved, declined }
+enum _Stage { review, sending, approved, declined, withdrawn }
 
 /// Review of a send a paired agent wants to make. Everything shown is covered
 /// by the signature, so the agent cannot change it after approval.
@@ -30,10 +30,21 @@ class _HitlApprovePageState extends State<HitlApprovePage> {
   /// The request names its own network; a testnet agent moves TAZ.
   String get _unit => _req.network == 'test' ? 'TAZ' : 'ZEC';
 
-  int get _remaining {
-    final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
-    return (_req.expiresAt.toInt() - now).clamp(0, 600);
-  }
+  static int _now() => DateTime.now().millisecondsSinceEpoch ~/ 1000;
+
+  /// When the countdown ends on this phone's clock. The agent's clock decides;
+  /// if the two disagree, count from now instead of calling it expired.
+  late final int _deadline = () {
+    final now = _now(), created = _req.createdAt.toInt(), expires = _req.expiresAt.toInt();
+    return now > expires || now < created - 60 ? now + _window : expires;
+  }();
+
+  int get _remaining => (_deadline - _now()).clamp(0, 600);
+
+  /// A moment to read before Approve works: a tap meant for the screen
+  /// underneath must not approve a payment.
+  bool _armed = false;
+  Timer? _arm;
 
   int get _window => (_req.expiresAt - _req.createdAt).toInt().clamp(1, 600);
 
@@ -41,6 +52,10 @@ class _HitlApprovePageState extends State<HitlApprovePage> {
   void initState() {
     super.initState();
     HapticFeedback.mediumImpact();
+    _arm = Timer(const Duration(milliseconds: 1500), () {
+      if (mounted) setState(() => _armed = true);
+    });
+    HitlWatchService.instance.withdrawn.addListener(_onWithdrawn);
     _tick = Timer.periodic(const Duration(seconds: 1), (_) {
       if (mounted && _stage == _Stage.review) setState(() {});
     });
@@ -49,8 +64,25 @@ class _HitlApprovePageState extends State<HitlApprovePage> {
   @override
   void dispose() {
     HitlWatchService.instance.approvalClosed(_req.approvalId);
+    HitlWatchService.instance.withdrawn.removeListener(_onWithdrawn);
     _tick?.cancel();
+    _arm?.cancel();
     super.dispose();
+  }
+
+  /// An approval was sent but no confirmation came back. From then on this
+  /// phone cannot know whether the payment went through.
+  bool _maybeApproved = false;
+
+  void _onWithdrawn() {
+    if (!mounted || _stage != _Stage.review || HitlWatchService.instance.withdrawn.value != _req.approvalId) return;
+    setState(() => _stage = _Stage.withdrawn);
+    _closeSoon();
+  }
+
+  Future<void> _closeSoon() async {
+    await Future.delayed(const Duration(milliseconds: 1800));
+    if (mounted) hitlCloseSelf(context);
   }
 
   @override
@@ -81,6 +113,15 @@ class _HitlApprovePageState extends State<HitlApprovePage> {
                 color: ZipherColors.text60,
                 title: 'Declined',
                 subtitle: 'Nothing was sent.',
+              ),
+            _Stage.withdrawn => HitlDone(
+                key: const ValueKey('gone'),
+                icon: Icons.undo_rounded,
+                color: ZipherColors.text60,
+                title: _maybeApproved ? 'Check with your agent' : 'No longer needed',
+                subtitle: _maybeApproved
+                    ? 'Your approval may have arrived, so this payment may have been sent.'
+                    : 'Your agent withdrew this request, or it expired. Nothing was sent.',
               ),
             _ => _review(),
           },
@@ -126,10 +167,21 @@ class _HitlApprovePageState extends State<HitlApprovePage> {
           const Gap(6),
           Text('+ ${formatZat(_req.fee)} $_unit network fee',
               style: ZipherType.subhead.copyWith(fontFeatures: const [FontFeature.tabularFigures()])),
+          const Gap(2),
+          Text('Total ${formatZat(_req.amount + _req.fee)} $_unit',
+              style: ZipherType.subhead.copyWith(fontFeatures: const [FontFeature.tabularFigures()])),
         ]),
         const Gap(ZipherSpacing.lg),
+        if (_req.publicAddress) ...[
+          const HitlNotice(
+              text: 'This is a public address. Anyone can see this amount and who received it.'),
+          const Gap(ZipherSpacing.md),
+        ],
         HitlCard(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            // The wallet open on this phone is not the one that pays.
+            const HitlDetail(label: 'From', value: 'Your agent’s wallet, on your computer'),
+            const Gap(ZipherSpacing.md),
             HitlDetail(
               label: 'To',
               value: groupAddress(_req.address),
@@ -146,31 +198,31 @@ class _HitlApprovePageState extends State<HitlApprovePage> {
             ),
             if (_req.memo != null && _req.memo!.isNotEmpty) ...[
               const Gap(ZipherSpacing.md),
-              HitlDetail(label: 'Message', value: _req.memo!),
+              HitlDetail(
+                  label: _req.invoiceId != null ? 'Payment reference' : 'Message, written by your agent',
+                  value: _req.memo!),
             ],
             if (_req.contextId != null && _req.contextId!.isNotEmpty) ...[
               const Gap(ZipherSpacing.md),
-              HitlDetail(label: 'Reference', value: _req.contextId!),
+              HitlDetail(label: 'Reference, written by your agent', value: _req.contextId!),
             ],
           ]),
         ),
-        const Gap(ZipherSpacing.md),
-        Row(children: [
-          Expanded(
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(ZipherRadius.full),
-              child: LinearProgressIndicator(
-                value: _remaining / _window,
-                minHeight: 3,
-                backgroundColor: ZipherColors.border,
-                color: _remaining < 60 ? ZipherColors.warm : ZipherColors.cyan,
-              ),
-            ),
+        if (_req.invoiceId != null) ...[
+          const Gap(ZipherSpacing.md),
+          HitlCard(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              HitlDetail(label: 'Shop', value: _req.shop ?? 'The shop gave no name'),
+              if (_req.item != null) ...[
+                const Gap(ZipherSpacing.md),
+                HitlDetail(label: 'For', value: _req.item!),
+              ],
+              const Gap(ZipherSpacing.sm),
+              const Text('The shop wrote this. Check that you know it.',
+                  style: TextStyle(color: ZipherColors.text40, fontSize: 12)),
+            ]),
           ),
-          const Gap(ZipherSpacing.smMd),
-          Text(expired ? 'Expired' : '$mins:$secs',
-              style: const TextStyle(color: ZipherColors.text40, fontSize: 13, fontFamily: 'JetBrainsMono', fontFamilyFallback: hitlMonoFallback)),
-        ]),
+        ],
         const Gap(ZipherSpacing.lg),
       ],
     );
@@ -183,6 +235,30 @@ class _HitlApprovePageState extends State<HitlApprovePage> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          if (!expired) ...[
+            // Pinned with the buttons, so long details can't hide it.
+            Row(children: [
+              Expanded(
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(ZipherRadius.full),
+                  child: LinearProgressIndicator(
+                    value: _remaining / _window,
+                    minHeight: 3,
+                    backgroundColor: ZipherColors.border,
+                    color: _remaining < 60 ? ZipherColors.warm : ZipherColors.cyan,
+                  ),
+                ),
+              ),
+              const Gap(ZipherSpacing.smMd),
+              Text('$mins:$secs',
+                  style: const TextStyle(
+                      color: ZipherColors.text40,
+                      fontSize: 13,
+                      fontFamily: 'JetBrainsMono',
+                      fontFamilyFallback: hitlMonoFallback)),
+            ]),
+            const Gap(ZipherSpacing.smMd),
+          ],
           if (expired) ...[
             const Text('This request expired. Ask your agent to try again if you still want to send it.',
                 textAlign: TextAlign.center, style: TextStyle(color: ZipherColors.text60, fontSize: 14, height: 1.4)),
@@ -194,7 +270,14 @@ class _HitlApprovePageState extends State<HitlApprovePage> {
               child: Center(child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white)),
             )
           else ...[
-            ZipherWidgets.gradientButton(label: 'Approve', onPressed: () => _decide(true)),
+            IgnorePointer(
+              ignoring: !_armed,
+              child: AnimatedOpacity(
+                opacity: _armed ? 1 : 0.4,
+                duration: const Duration(milliseconds: 200),
+                child: ZipherWidgets.gradientButton(label: 'Approve', onPressed: () => _decide(true)),
+              ),
+            ),
             const Gap(ZipherSpacing.smMd),
             ZipherWidgets.ghostButton(label: 'Decline', onPressed: () => _decide(false)),
             const Gap(ZipherSpacing.sm),
@@ -216,19 +299,23 @@ class _HitlApprovePageState extends State<HitlApprovePage> {
     if (approved) {
       final ok = await requireSigningAuthorization(
         context,
-        actionSummary: 'Approve sending ${formatZat(_req.amount)} $_unit',
+        actionSummary: 'Approve sending ${formatZat(_req.amount)} $_unit to ${shortAddress(_req.address)}',
       );
-      if (!ok || !mounted) return;
+      // It may have been withdrawn while the owner was authenticating.
+      if (!ok || !mounted || _stage != _Stage.review) return;
     }
     setState(() => _stage = _Stage.sending);
     try {
       await HitlWatchService.instance.submitDecision(_req, approved: approved);
-    } catch (_) {
+    } catch (e) {
       if (!mounted) return;
+      if (approved) _maybeApproved = true;
       HapticFeedback.heavyImpact();
       setState(() => _stage = _Stage.review);
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-          content: Text('Couldn’t reach your agent. Check your connection and try again.')));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(approved
+              ? hitlMessage(e, fallback: 'Your approval may not have arrived. Check your connection and try again.')
+              : hitlMessage(e))));
       return;
     }
     if (!mounted) return;

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -26,6 +28,26 @@ String groupAddress(String address) {
     b.write(address.substring(i, (i + 4).clamp(0, address.length)));
   }
   return b.toString();
+}
+
+/// Start and end of an address, for one line of text.
+String shortAddress(String address) =>
+    address.length <= 20 ? address : '${address.substring(0, 10)}…${address.substring(address.length - 8)}';
+
+/// A warning the owner should read before going on.
+class HitlNotice extends StatelessWidget {
+  final String text;
+  const HitlNotice({super.key, required this.text});
+
+  @override
+  Widget build(BuildContext context) => HitlCard(
+        padding: const EdgeInsets.all(ZipherSpacing.md),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const Icon(Icons.warning_amber_rounded, size: 18, color: ZipherColors.warm),
+          const Gap(ZipherSpacing.smMd),
+          Expanded(child: Text(text, style: const TextStyle(color: ZipherColors.text90, fontSize: 14, height: 1.4))),
+        ]),
+      );
 }
 
 /// Round tinted badge used at the top of the approval screens.
@@ -84,9 +106,10 @@ class HitlDetail extends StatelessWidget {
       children: [
         Row(
           children: [
-            Text(label,
-                style: const TextStyle(color: ZipherColors.text40, fontSize: 13, fontWeight: FontWeight.w500)),
-            const Spacer(),
+            Expanded(
+              child: Text(label,
+                  style: const TextStyle(color: ZipherColors.text40, fontSize: 13, fontWeight: FontWeight.w500)),
+            ),
             if (trailing != null) trailing!,
           ],
         ),
@@ -182,9 +205,9 @@ Widget hitlCloseButton(BuildContext context) => IconButton(
 /// The privacy trade-off of push, said plainly. Shared by the pairing flow
 /// and Settings so the wording never drifts.
 const hitlPushDisclosure =
-    'Alerts come through Apple. To wake this phone, the relay keeps its push '
-    'token, and Apple sees when an alert arrives. Neither can see the payment: '
-    'the alert only says your agent is waiting.';
+    'Alerts come through Apple. With each request, your agent gives the relay '
+    'this phone’s push token to send the alert. The relay doesn’t keep it, and '
+    'Apple sees when an alert arrives. Neither can see the payment.';
 
 /// Offered once after pairing (iOS): notifications are off until chosen.
 class HitlPushChoice extends StatefulWidget {
@@ -259,7 +282,10 @@ class _HitlPushChoiceState extends State<HitlPushChoice> {
                 children: [
                   ZipherWidgets.gradientButton(label: 'Turn On Notifications', onPressed: _turnOn),
                   const Gap(ZipherSpacing.smMd),
-                  ZipherWidgets.ghostButton(label: 'Not Now', onPressed: () => widget.onDone()),
+                  ZipherWidgets.ghostButton(label: 'Not Now', onPressed: () {
+                    unawaited(HitlWatchService.instance.declinePush());
+                    widget.onDone();
+                  }),
                 ],
               ),
       ),

@@ -4,6 +4,8 @@ import 'package:gap/gap.dart';
 
 import '../../services/hitl_watch_service.dart';
 import '../../zipher_theme.dart';
+import '../scan.dart';
+import '../utils.dart';
 import 'hitl_widgets.dart';
 
 /// The paired agent at a glance: who it is, how it reaches you, and how to
@@ -36,7 +38,7 @@ class _HitlAgentPageState extends State<HitlAgentPage> {
         title: const Text('Unpair this agent?'),
         content: Text(
             '${svc.agentName ?? 'The agent'} will no longer be able to ask for approvals. '
-            'Sends above its limit will be refused until you pair again.'),
+            'Once it notices, its payments are refused until you run zipher pair or zipher unpair on your computer.'),
         actions: [
           TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Cancel')),
           TextButton(
@@ -66,25 +68,50 @@ class _HitlAgentPageState extends State<HitlAgentPage> {
             style: TextStyle(color: ZipherColors.text90, fontSize: 17, fontWeight: FontWeight.w600)),
       ),
       body: SafeArea(
-        child: ValueListenableBuilder<bool>(
-          valueListenable: svc.paired,
-          builder: (context, paired, _) => paired ? _paired() : _notPaired(),
+        child: ListenableBuilder(
+          listenable: Listenable.merge([svc.paired, svc.push]),
+          builder: (context, _) => svc.paired.value ? _paired() : _notPaired(),
         ),
       ),
     );
   }
 
-  Widget _notPaired() => ListView(
+  Future<void> _scan() async {
+    HapticFeedback.selectionClick();
+    final code = await scanQRCode(context, validator: hitlPairingCodeProblem);
+    if (code.isEmpty) return;
+    if (!await svc.openPairing(code.trim())) {
+      showSnackBar('This pairing code can’t be used. Run zipher pair again for a new one.');
+    }
+  }
+
+  Widget _notPaired() => Column(children: [
+        Expanded(child: _notPairedText()),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(
+              ZipherColors.pagePadding, ZipherSpacing.smMd, ZipherColors.pagePadding, ZipherSpacing.sm),
+          child: ZipherWidgets.gradientButton(
+              label: 'Scan Pairing Code',
+              icon: Icons.qr_code_scanner_rounded,
+              width: double.infinity,
+              onPressed: _scan),
+        ),
+      ]);
+
+  Widget _notPairedText() => ListView(
         padding: const EdgeInsets.all(ZipherColors.pagePadding),
-        children: const [
-          Gap(ZipherSpacing.xl),
-          Center(child: HitlBadge(icon: Icons.smart_toy_outlined, color: ZipherColors.text40)),
-          Gap(ZipherSpacing.lg),
-          Text('No agent paired',
+        children: [
+          if (svc.pairAgain) ...const [
+            HitlNotice(text: 'Phone approvals were upgraded. Pair your agent again to keep approving its payments.'),
+          ],
+          const Gap(ZipherSpacing.xl),
+          const Center(child: HitlBadge(icon: Icons.smart_toy_outlined, color: ZipherColors.text40)),
+          const Gap(ZipherSpacing.lg),
+          const Text('No agent paired',
               textAlign: TextAlign.center,
               style: TextStyle(color: ZipherColors.text90, fontSize: 20, fontWeight: FontWeight.w700)),
-          Gap(ZipherSpacing.sm),
-          Text.rich(
+          const Gap(ZipherSpacing.sm),
+          const Text.rich(
             TextSpan(children: [
               TextSpan(text: 'Run '),
               TextSpan(
@@ -94,8 +121,8 @@ class _HitlAgentPageState extends State<HitlAgentPage> {
                       fontFamilyFallback: hitlMonoFallback,
                       color: ZipherColors.text90)),
               TextSpan(
-                  text: ' on your computer and scan the code with Zipher. '
-                      'Your agent will then ask this phone before larger payments.'),
+                  text: ' on your computer, then scan the code it shows. '
+                      'Your agent pays from its own wallet, and will ask this phone first.'),
             ]),
             textAlign: TextAlign.center,
             style: TextStyle(color: ZipherColors.text60, fontSize: 15, height: 1.4),
@@ -126,10 +153,29 @@ class _HitlAgentPageState extends State<HitlAgentPage> {
               Text(_since(), style: const TextStyle(color: ZipherColors.text60, fontSize: 14)),
             ]),
             const Gap(ZipherSpacing.lg),
+            ValueListenableBuilder<String?>(
+              valueListenable: svc.problem,
+              builder: (context, problem, _) => problem == null
+                  ? const SizedBox.shrink()
+                  : Padding(
+                      padding: const EdgeInsets.only(bottom: ZipherSpacing.md), child: HitlNotice(text: problem)),
+            ),
+            ValueListenableBuilder<String?>(
+              valueListenable: svc.otherNetwork,
+              builder: (context, text, _) => text == null
+                  ? const SizedBox.shrink()
+                  : Padding(
+                      padding: const EdgeInsets.only(bottom: ZipherSpacing.md), child: HitlNotice(text: text)),
+            ),
+            if (!svc.usesDefaultRelay && svc.relayHost != null) ...[
+              HitlNotice(text: 'Connected through its own relay: ${svc.relayHost}.'),
+              const Gap(ZipherSpacing.md),
+            ],
             HitlCard(
               padding: const EdgeInsets.all(ZipherSpacing.md),
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: const [
-                _Fact(icon: Icons.check_circle_outline_rounded, text: 'Can ask you to approve sends above its limit.'),
+                _Fact(icon: Icons.check_circle_outline_rounded, text: 'Asks you to approve its payments.'),
+                _Fact(icon: Icons.computer_rounded, text: 'Pays from its own wallet on your computer, not from this phone.'),
                 _Fact(icon: Icons.block_rounded, text: 'Can’t see your balance, your history or this wallet.'),
                 _Fact(icon: Icons.block_rounded, text: 'Can’t send from this phone or change its settings.'),
                 _Fact(icon: Icons.lock_rounded, text: 'Requests are end-to-end encrypted; only this phone can read them.'),
@@ -187,6 +233,11 @@ class _HitlAgentPageState extends State<HitlAgentPage> {
     ]);
   }
 }
+
+/// Keeps the scanner open on anything but a pairing code.
+String? hitlPairingCodeProblem(String? code) => (code ?? '').trim().startsWith('zipher://pair?')
+    ? null
+    : 'Not a pairing code. Run zipher pair on your computer to get one.';
 
 class _Fact extends StatelessWidget {
   final IconData icon;

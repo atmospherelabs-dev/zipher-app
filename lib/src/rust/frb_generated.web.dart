@@ -75,56 +75,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   EngineEncryptedShare dco_decode_engine_encrypted_share(dynamic raw);
 
   @protected
-  EngineFrostActionSignature dco_decode_engine_frost_action_signature(
-      dynamic raw);
-
-  @protected
-  EngineFrostAggregateResult dco_decode_engine_frost_aggregate_result(
-      dynamic raw);
-
-  @protected
-  EngineFrostDkgCompleteResult dco_decode_engine_frost_dkg_complete_result(
-      dynamic raw);
-
-  @protected
-  EngineFrostDkgRound1Result dco_decode_engine_frost_dkg_round_1_result(
-      dynamic raw);
-
-  @protected
-  EngineFrostDkgRound2Result dco_decode_engine_frost_dkg_round_2_result(
-      dynamic raw);
-
-  @protected
-  EngineFrostParticipantPackage dco_decode_engine_frost_participant_package(
-      dynamic raw);
-
-  @protected
-  EngineFrostPcztActionRequest dco_decode_engine_frost_pczt_action_request(
-      dynamic raw);
-
-  @protected
-  EngineFrostPcztSigningRequest dco_decode_engine_frost_pczt_signing_request(
-      dynamic raw);
-
-  @protected
-  EngineFrostRandomizerResult dco_decode_engine_frost_randomizer_result(
-      dynamic raw);
-
-  @protected
-  EngineFrostRelayIdentity dco_decode_engine_frost_relay_identity(dynamic raw);
-
-  @protected
-  EngineFrostRelayLoginProof dco_decode_engine_frost_relay_login_proof(
-      dynamic raw);
-
-  @protected
-  EngineFrostSigningRound1Result dco_decode_engine_frost_signing_round_1_result(
-      dynamic raw);
-
-  @protected
-  EngineFrostWalletView dco_decode_engine_frost_wallet_view(dynamic raw);
-
-  @protected
   EngineGiftMint dco_decode_engine_gift_mint(dynamic raw);
 
   @protected
@@ -186,10 +136,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   double dco_decode_f_64(dynamic raw);
 
   @protected
+  HitlPairingInfo dco_decode_hitl_pairing_info(dynamic raw);
+
+  @protected
   HitlPairingPreview dco_decode_hitl_pairing_preview(dynamic raw);
 
   @protected
   HitlRequest dco_decode_hitl_request(dynamic raw);
+
+  @protected
+  HitlStagedPairing dco_decode_hitl_staged_pairing(dynamic raw);
 
   @protected
   int dco_decode_i_32(dynamic raw);
@@ -228,18 +184,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   List<EngineEncryptedShare> dco_decode_list_engine_encrypted_share(
       dynamic raw);
-
-  @protected
-  List<EngineFrostActionSignature>
-      dco_decode_list_engine_frost_action_signature(dynamic raw);
-
-  @protected
-  List<EngineFrostParticipantPackage>
-      dco_decode_list_engine_frost_participant_package(dynamic raw);
-
-  @protected
-  List<EngineFrostPcztActionRequest>
-      dco_decode_list_engine_frost_pczt_action_request(dynamic raw);
 
   @protected
   List<EngineSharePayload> dco_decode_list_engine_share_payload(dynamic raw);
@@ -328,9 +272,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   TransactionRecord dco_decode_transaction_record(dynamic raw);
 
   @protected
-  int dco_decode_u_16(dynamic raw);
-
-  @protected
   int dco_decode_u_32(dynamic raw);
 
   @protected
@@ -408,58 +349,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
       SseDeserializer deserializer);
 
   @protected
-  EngineFrostActionSignature sse_decode_engine_frost_action_signature(
-      SseDeserializer deserializer);
-
-  @protected
-  EngineFrostAggregateResult sse_decode_engine_frost_aggregate_result(
-      SseDeserializer deserializer);
-
-  @protected
-  EngineFrostDkgCompleteResult sse_decode_engine_frost_dkg_complete_result(
-      SseDeserializer deserializer);
-
-  @protected
-  EngineFrostDkgRound1Result sse_decode_engine_frost_dkg_round_1_result(
-      SseDeserializer deserializer);
-
-  @protected
-  EngineFrostDkgRound2Result sse_decode_engine_frost_dkg_round_2_result(
-      SseDeserializer deserializer);
-
-  @protected
-  EngineFrostParticipantPackage sse_decode_engine_frost_participant_package(
-      SseDeserializer deserializer);
-
-  @protected
-  EngineFrostPcztActionRequest sse_decode_engine_frost_pczt_action_request(
-      SseDeserializer deserializer);
-
-  @protected
-  EngineFrostPcztSigningRequest sse_decode_engine_frost_pczt_signing_request(
-      SseDeserializer deserializer);
-
-  @protected
-  EngineFrostRandomizerResult sse_decode_engine_frost_randomizer_result(
-      SseDeserializer deserializer);
-
-  @protected
-  EngineFrostRelayIdentity sse_decode_engine_frost_relay_identity(
-      SseDeserializer deserializer);
-
-  @protected
-  EngineFrostRelayLoginProof sse_decode_engine_frost_relay_login_proof(
-      SseDeserializer deserializer);
-
-  @protected
-  EngineFrostSigningRound1Result sse_decode_engine_frost_signing_round_1_result(
-      SseDeserializer deserializer);
-
-  @protected
-  EngineFrostWalletView sse_decode_engine_frost_wallet_view(
-      SseDeserializer deserializer);
-
-  @protected
   EngineGiftMint sse_decode_engine_gift_mint(SseDeserializer deserializer);
 
   @protected
@@ -531,11 +420,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   double sse_decode_f_64(SseDeserializer deserializer);
 
   @protected
+  HitlPairingInfo sse_decode_hitl_pairing_info(SseDeserializer deserializer);
+
+  @protected
   HitlPairingPreview sse_decode_hitl_pairing_preview(
       SseDeserializer deserializer);
 
   @protected
   HitlRequest sse_decode_hitl_request(SseDeserializer deserializer);
+
+  @protected
+  HitlStagedPairing sse_decode_hitl_staged_pairing(
+      SseDeserializer deserializer);
 
   @protected
   int sse_decode_i_32(SseDeserializer deserializer);
@@ -578,21 +474,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   List<EngineEncryptedShare> sse_decode_list_engine_encrypted_share(
       SseDeserializer deserializer);
-
-  @protected
-  List<EngineFrostActionSignature>
-      sse_decode_list_engine_frost_action_signature(
-          SseDeserializer deserializer);
-
-  @protected
-  List<EngineFrostParticipantPackage>
-      sse_decode_list_engine_frost_participant_package(
-          SseDeserializer deserializer);
-
-  @protected
-  List<EngineFrostPcztActionRequest>
-      sse_decode_list_engine_frost_pczt_action_request(
-          SseDeserializer deserializer);
 
   @protected
   List<EngineSharePayload> sse_decode_list_engine_share_payload(
@@ -690,9 +571,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   TransactionRecord sse_decode_transaction_record(SseDeserializer deserializer);
 
   @protected
-  int sse_decode_u_16(SseDeserializer deserializer);
-
-  @protected
   int sse_decode_u_32(SseDeserializer deserializer);
 
   @protected
@@ -773,58 +651,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
       EngineEncryptedShare self, SseSerializer serializer);
 
   @protected
-  void sse_encode_engine_frost_action_signature(
-      EngineFrostActionSignature self, SseSerializer serializer);
-
-  @protected
-  void sse_encode_engine_frost_aggregate_result(
-      EngineFrostAggregateResult self, SseSerializer serializer);
-
-  @protected
-  void sse_encode_engine_frost_dkg_complete_result(
-      EngineFrostDkgCompleteResult self, SseSerializer serializer);
-
-  @protected
-  void sse_encode_engine_frost_dkg_round_1_result(
-      EngineFrostDkgRound1Result self, SseSerializer serializer);
-
-  @protected
-  void sse_encode_engine_frost_dkg_round_2_result(
-      EngineFrostDkgRound2Result self, SseSerializer serializer);
-
-  @protected
-  void sse_encode_engine_frost_participant_package(
-      EngineFrostParticipantPackage self, SseSerializer serializer);
-
-  @protected
-  void sse_encode_engine_frost_pczt_action_request(
-      EngineFrostPcztActionRequest self, SseSerializer serializer);
-
-  @protected
-  void sse_encode_engine_frost_pczt_signing_request(
-      EngineFrostPcztSigningRequest self, SseSerializer serializer);
-
-  @protected
-  void sse_encode_engine_frost_randomizer_result(
-      EngineFrostRandomizerResult self, SseSerializer serializer);
-
-  @protected
-  void sse_encode_engine_frost_relay_identity(
-      EngineFrostRelayIdentity self, SseSerializer serializer);
-
-  @protected
-  void sse_encode_engine_frost_relay_login_proof(
-      EngineFrostRelayLoginProof self, SseSerializer serializer);
-
-  @protected
-  void sse_encode_engine_frost_signing_round_1_result(
-      EngineFrostSigningRound1Result self, SseSerializer serializer);
-
-  @protected
-  void sse_encode_engine_frost_wallet_view(
-      EngineFrostWalletView self, SseSerializer serializer);
-
-  @protected
   void sse_encode_engine_gift_mint(
       EngineGiftMint self, SseSerializer serializer);
 
@@ -901,11 +727,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_f_64(double self, SseSerializer serializer);
 
   @protected
+  void sse_encode_hitl_pairing_info(
+      HitlPairingInfo self, SseSerializer serializer);
+
+  @protected
   void sse_encode_hitl_pairing_preview(
       HitlPairingPreview self, SseSerializer serializer);
 
   @protected
   void sse_encode_hitl_request(HitlRequest self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_hitl_staged_pairing(
+      HitlStagedPairing self, SseSerializer serializer);
 
   @protected
   void sse_encode_i_32(int self, SseSerializer serializer);
@@ -950,18 +784,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_engine_encrypted_share(
       List<EngineEncryptedShare> self, SseSerializer serializer);
-
-  @protected
-  void sse_encode_list_engine_frost_action_signature(
-      List<EngineFrostActionSignature> self, SseSerializer serializer);
-
-  @protected
-  void sse_encode_list_engine_frost_participant_package(
-      List<EngineFrostParticipantPackage> self, SseSerializer serializer);
-
-  @protected
-  void sse_encode_list_engine_frost_pczt_action_request(
-      List<EngineFrostPcztActionRequest> self, SseSerializer serializer);
 
   @protected
   void sse_encode_list_engine_share_payload(
@@ -1068,9 +890,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_transaction_record(
       TransactionRecord self, SseSerializer serializer);
-
-  @protected
-  void sse_encode_u_16(int self, SseSerializer serializer);
 
   @protected
   void sse_encode_u_32(int self, SseSerializer serializer);

@@ -450,6 +450,9 @@ class SEs extends S {
   String get next => 'Siguiente';
 
   @override
+  String get authenticationNotConfirmed => 'No pudimos confirmar tu identidad';
+
+  @override
   String get noAuthenticationMethod => 'Sin Método de Autenticación';
 
   @override

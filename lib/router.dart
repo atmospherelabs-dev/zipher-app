@@ -30,14 +30,8 @@ import 'pages/more/more.dart';
 import 'pages/more/debug_log.dart';
 import 'pages/more/ironwood.dart';
 import 'pages/action/wallet_chat.dart';
-import 'services/frost_service.dart';
 import 'pages/cipherpay/invoice_pay.dart';
 import 'pages/cipherpay/invoice_status.dart';
-import 'pages/frost/frost_create.dart';
-import 'pages/frost/frost_join.dart';
-import 'pages/frost/frost_approve.dart';
-import 'pages/frost/frost_sign_coordinator.dart';
-import 'pages/frost/frost_hub.dart';
 import 'pages/hitl/hitl_approve.dart';
 import 'pages/hitl/hitl_agent.dart';
 import 'pages/hitl/hitl_pair.dart';
@@ -334,6 +328,8 @@ final router = GoRouter(
     ),
     GoRoute(
       path: '/scan',
+      // Above pages that cover the tab bar, such as the Agent page.
+      parentNavigatorKey: rootNavigatorKey,
       pageBuilder: (context, state) =>
           _slideUpPage(ScanQRCodePage(state.extra as ScanQRContext), state),
     ),
@@ -377,44 +373,6 @@ final router = GoRouter(
           InvoiceStatusPage(args: state.extra as InvoiceStatusArgs), state),
     ),
     GoRoute(
-      path: '/wallet/frost',
-      pageBuilder: (context, state) =>
-          _slideUpPage(const FrostHubPage(), state),
-    ),
-    GoRoute(
-      path: '/wallet/create/frost',
-      pageBuilder: (context, state) =>
-          _slideUpPage(const FrostCreatePage(), state),
-    ),
-    GoRoute(
-      path: '/wallet/join',
-      pageBuilder: (context, state) =>
-          _slideUpPage(const FrostJoinPage(), state),
-    ),
-    GoRoute(
-      path: '/frost/approve',
-      pageBuilder: (context, state) {
-        final extra = state.extra;
-        if (extra is FrostApprovalArgs) {
-          return _slideUpPage(FrostApprovePage(args: extra), state);
-        }
-        final request =
-            FrostApprovalRequest.fromPayload(state.uri.queryParameters);
-        return _slideUpPage(
-            FrostApprovePage(
-              args: FrostApprovalArgs(
-                sessionId: request.sessionId,
-                walletName: request.walletLabel,
-                destination: request.destination,
-                zatoshis: request.zatoshis,
-                feeZec: request.feeZec,
-                memoPreview: request.memoPreview,
-              ),
-            ),
-            state);
-      },
-    ),
-    GoRoute(
       path: '/hitl/approve',
       parentNavigatorKey: rootNavigatorKey,
       pageBuilder: (context, state) {
@@ -441,13 +399,6 @@ final router = GoRouter(
         }
         return _slideUpPage(const Scaffold(), state);
       },
-    ),
-    GoRoute(
-      path: '/frost/sign',
-      pageBuilder: (context, state) => _slideUpPage(
-          FrostSignCoordinatorPage(
-              args: state.extra as FrostSignCoordinatorArgs),
-          state),
     ),
   ],
 );

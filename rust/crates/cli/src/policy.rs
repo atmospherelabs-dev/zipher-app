@@ -13,6 +13,7 @@ pub async fn cmd_policy_show(cfg: &Config) -> Result<()> {
         println!("  min_spend_interval_ms: {} ms", p.min_spend_interval_ms);
         println!("  require_context_id:    {}", p.require_context_id);
         println!("  approval_threshold:    {} zat", p.approval_threshold);
+        println!("  approve_every_payment: {} (agents, once a phone is paired)", p.approve_every_payment);
         if p.allowlist.is_empty() {
             println!("  allowlist:             (any address)");
         } else {
@@ -34,8 +35,9 @@ pub async fn cmd_policy_set(cfg: &Config, field: String, value: String) -> Resul
         "daily_limit" => policy.daily_limit = value.parse()?,
         "min_spend_interval_ms" => policy.min_spend_interval_ms = value.parse()?,
         "approval_threshold" => policy.approval_threshold = value.parse()?,
+        "approve_every_payment" => policy.approve_every_payment = value.parse()?,
         "require_context_id" => policy.require_context_id = value.parse()?,
-        _ => return Err(anyhow::anyhow!("Unknown policy field: {}. Valid fields: max_per_tx, daily_limit, min_spend_interval_ms, approval_threshold, require_context_id", field)),
+        _ => return Err(anyhow::anyhow!("Unknown policy field: {}. Valid fields: max_per_tx, daily_limit, min_spend_interval_ms, approval_threshold, approve_every_payment, require_context_id", field)),
     }
 
     zipher_engine::policy::save_policy(&cfg.data_dir, &policy)?;
