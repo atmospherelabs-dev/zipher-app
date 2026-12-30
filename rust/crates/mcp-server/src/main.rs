@@ -1887,7 +1887,8 @@ impl ServerHandler for ZipherMcpServer {
         info.description = Some("Headless Zcash wallet with encrypted vault, spending policies, and x402 paywall access".into());
         info.website_url = Some("https://zipher.app".into());
 
-        ServerConfig::default()
+        // Clients skip tools/list unless the server says it has tools.
+        ServerConfig::new(rmcp::model::ServerCapabilities::builder().enable_tools().build())
             .with_server_info(info)
             .with_instructions(
                 "Zipher: headless Zcash wallet + multi-chain agent toolkit for AI. \
@@ -2166,6 +2167,8 @@ mod security_tests {
             seed_source: Arc::new(SeedSource::None),
             reviewed_send: Arc::new(tokio::sync::Mutex::new(None)),
         };
+        // Claude Code lists no tools unless the server declares that it has them.
+        assert!(server.get_info().capabilities.tools.is_some());
         let approval = |expires_at: u64| Some(serde_json::from_value(serde_json::json!({
             "approval_id": "a", "network": "main", "address": "u1shop", "amount": 700_006, "fee": 10_000,
             "memo": null, "context_id": null, "tool": "pay_invoice", "created_at": 0, "expires_at": expires_at,

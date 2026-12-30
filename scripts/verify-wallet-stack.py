@@ -41,7 +41,7 @@ expected_versions = {
     'zcash_client_backend': '0.24.0', 'zcash_client_sqlite': '0.22.0',
     'zcash_pool_migration': '0.2.0', 'zakura-pczt': '0.2.0-rc.1',
     'zakura-protocol': COMMON, 'zakura-orchard': COMMON,
-    'zipher-cli': '0.4.0', 'zipher-mcp-server': '0.4.0',
+    'zipher-cli': '0.4.1', 'zipher-mcp-server': '0.4.0',
 }
 for name, version in expected_versions.items():
     matches = [p for p in packages if p['name'] == name]
