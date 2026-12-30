@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math';
 
-import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:go_router/go_router.dart';
@@ -74,6 +74,11 @@ class HitlWatchService {
 
   /// Requests the agent took back, or that ran out, while on screen.
   final withdrawn = ValueNotifier<String?>(null);
+
+  /// A request for the network the app is not on, in words, or null. Such a
+  /// request is never shown for approval; the owner is told to switch.
+  final otherNetwork = ValueNotifier<String?>(null);
+  final _announcedIds = <String>{};
 
   /// An older pairing stopped working and has to be made again.
   bool _pairAgain = false;
@@ -220,6 +225,7 @@ class HitlWatchService {
     _agentName = null;
     _pairedAt = null;
     problem.value = null;
+    otherNetwork.value = null;
     await _storage.delete(key: _pairingKey);
     paired.value = false;
     (await SharedPreferences.getInstance()).remove(_pairedAtPref);
@@ -375,6 +381,7 @@ class HitlWatchService {
         if (!requests.any((r) => r.approvalId == open)) withdrawn.value = open;
         return;
       }
+      _noteOtherNetwork(requests);
       for (final r in requests) {
         if (_answered.contains(r.approvalId) ||
             !claimHitlRequestForDisplay(
@@ -424,6 +431,25 @@ class HitlWatchService {
     _log.i('[HITL] Decision sent');
   }
 
+  /// Without this, a held request looks like an agent that never asked.
+  void _noteOtherNetwork(List<rust_engine.HitlRequest> requests) {
+    final held = requests
+        .where((r) => !_answered.contains(r.approvalId) && r.network != (isTestnet ? 'test' : 'main'))
+        .toList();
+    otherNetwork.value =
+        held.isEmpty ? null : hitlOtherNetworkMessage(_agentName ?? 'Your agent', testnet: isTestnet);
+    if (held.isEmpty) return;
+    var isNew = false;
+    for (final r in held) {
+      if (_announcedIds.add(r.approvalId)) isNew = true;
+    }
+    final context = rootNavigatorKey.currentContext;
+    if (!isNew || context == null || !context.mounted) return;
+    _log.i('[HITL] Request for the other network held');
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(content: Text(otherNetwork.value!), duration: const Duration(seconds: 10)));
+  }
+
   bool _appReady() {
     final context = rootNavigatorKey.currentContext;
     if (context == null || !context.mounted) return false;
@@ -464,6 +490,12 @@ class HitlPairingArgs {
   final rust_engine.HitlPairingPreview preview;
   HitlPairingArgs(this.uri, this.preview);
 }
+
+/// Tells the owner that a request is waiting on the network the app is not on.
+@visibleForTesting
+String hitlOtherNetworkMessage(String agent, {required bool testnet}) => testnet
+    ? '$agent is asking for a mainnet payment. Turn off Testnet Mode in More to see it.'
+    : '$agent is asking for a testnet payment. Turn on Testnet Mode in More to see it.';
 
 /// Whether a fetched approval request should be shown now, marking it shown.
 ///

@@ -136,6 +136,13 @@ class _HitlAgentPageState extends State<HitlAgentPage> {
                   : Padding(
                       padding: const EdgeInsets.only(bottom: ZipherSpacing.md), child: HitlNotice(text: problem)),
             ),
+            ValueListenableBuilder<String?>(
+              valueListenable: svc.otherNetwork,
+              builder: (context, text, _) => text == null
+                  ? const SizedBox.shrink()
+                  : Padding(
+                      padding: const EdgeInsets.only(bottom: ZipherSpacing.md), child: HitlNotice(text: text)),
+            ),
             if (!svc.usesDefaultRelay && svc.relayHost != null) ...[
               HitlNotice(text: 'Connected through its own relay: ${svc.relayHost}.'),
               const Gap(ZipherSpacing.md),
