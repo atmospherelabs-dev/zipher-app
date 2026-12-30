@@ -1,7 +1,7 @@
 import 'dart:async';
-import 'dart:io';
 import 'dart:math';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -63,7 +63,8 @@ class HitlWatchService {
   bool _defaultRelay = true;
   DateTime? _keysCheckedAt;
   bool _useTor = true;
-  bool _pushOn = false;
+  /// Whether notifications are on. Screens listen to it: it can change while they are open.
+  final push = ValueNotifier<bool>(false);
   String? _stateDir;
 
   /// Drives the home indicator and the Agent screen.
@@ -91,9 +92,9 @@ class HitlWatchService {
   String? get relayHost => _relayHost;
   bool get usesDefaultRelay => _defaultRelay;
   bool get useTor => _useTor;
-  bool get pushEnabled => _pushOn;
+  bool get pushEnabled => push.value;
   /// Push wake-ups need APNs; Android keeps checking while the app is open.
-  bool get pushSupported => Platform.isIOS;
+  bool get pushSupported => defaultTargetPlatform == TargetPlatform.iOS;
 
   Future<String> _dir() async =>
       _stateDir ??= (await getApplicationDocumentsDirectory()).path;
@@ -110,7 +111,7 @@ class HitlWatchService {
   Future<void> init() async {
     final prefs = await SharedPreferences.getInstance();
     _useTor = prefs.getBool(_torPref) ?? true;
-    _pushOn = prefs.getBool(_pushPref) ?? false;
+    push.value = prefs.getBool(_pushPref) ?? false;
     _pairAgain = prefs.getBool(_pairAgainPref) ?? false;
     _answered.addAll(prefs.getStringList(_answeredPref) ?? const []);
     try {
@@ -217,7 +218,7 @@ class HitlWatchService {
     _log.i('[HITL] Paired with an agent');
     start();
     // The computer waits a moment to learn how to wake this phone.
-    if (!pushSupported || _pushOn) unawaited(_tellAgentHowToWake());
+    if (!pushSupported || push.value) unawaited(_tellAgentHowToWake());
     return true;
   }
 
@@ -232,7 +233,7 @@ class HitlWatchService {
     await _storage.delete(key: _pairingKey);
     paired.value = false;
     (await SharedPreferences.getInstance()).remove(_pairedAtPref);
-    if (_pushOn) {
+    if (push.value) {
       await _setPushPref(false);
       unawaited(_push.invokeMethod('unregister').catchError((_) {}));
     }
@@ -288,7 +289,7 @@ class HitlWatchService {
   }
 
   Future<void> _setPushPref(bool on) async {
-    _pushOn = on;
+    push.value = on;
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_pushPref, on);
     if (!on) await prefs.remove(_pushRefreshedPref);
@@ -324,7 +325,7 @@ class HitlWatchService {
 
   Future<void> _tellAgentHowToWake() async {
     try {
-      if (_pushOn) {
+      if (push.value) {
         await enablePush();
       } else {
         await _sendWake(null);

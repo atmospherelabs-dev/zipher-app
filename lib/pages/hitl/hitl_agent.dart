@@ -68,9 +68,9 @@ class _HitlAgentPageState extends State<HitlAgentPage> {
             style: TextStyle(color: ZipherColors.text90, fontSize: 17, fontWeight: FontWeight.w600)),
       ),
       body: SafeArea(
-        child: ValueListenableBuilder<bool>(
-          valueListenable: svc.paired,
-          builder: (context, paired, _) => paired ? _paired() : _notPaired(),
+        child: ListenableBuilder(
+          listenable: Listenable.merge([svc.paired, svc.push]),
+          builder: (context, _) => svc.paired.value ? _paired() : _notPaired(),
         ),
       ),
     );

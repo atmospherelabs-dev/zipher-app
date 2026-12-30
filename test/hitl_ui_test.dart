@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -252,6 +253,23 @@ void main() {
       expect(find.text('No agent paired'), findsOneWidget);
       expect(find.text('Scan Pairing Code'), findsOneWidget);
     });
+  });
+
+  testWidgets('the open agent page follows the notification setting', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    HitlWatchService.instance.debugSetPaired('Claude on MacBook Pro');
+    tester.view.physicalSize = const Size(393, 1600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(MaterialApp(theme: ZipherTheme.dark, home: const HitlAgentPage()));
+    expect(find.textContaining('Off. Requests appear'), findsOneWidget);
+    HitlWatchService.instance.push.value = true;
+    await tester.pump();
+    expect(find.textContaining('Off. Requests appear'), findsNothing);
+    HitlWatchService.instance.push.value = false;
+    await tester.pumpWidget(const SizedBox());
+    debugDefaultTargetPlatformOverride = null;
   });
 
   testWidgets('approved confirmation', (tester) async {
