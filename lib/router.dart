@@ -328,6 +328,8 @@ final router = GoRouter(
     ),
     GoRoute(
       path: '/scan',
+      // Above pages that cover the tab bar, such as the Agent page.
+      parentNavigatorKey: rootNavigatorKey,
       pageBuilder: (context, state) =>
           _slideUpPage(ScanQRCodePage(state.extra as ScanQRContext), state),
     ),
