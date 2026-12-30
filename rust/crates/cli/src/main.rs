@@ -734,14 +734,9 @@ async fn main() {
     let cli = Cli::parse();
     let cfg = resolve_config(&cli);
 
-    let log_level = if cli.human {
-        tracing::Level::INFO
-    } else {
-        std::env::var("ZIPHER_LOG")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(tracing::Level::WARN)
-    };
+    // Errors only while pairing: Tor's own log would bury the QR code.
+    let quiet = if matches!(cli.command, Commands::Pair { .. }) { tracing::Level::ERROR } else { tracing::Level::WARN };
+    let log_level = std::env::var("ZIPHER_LOG").ok().and_then(|v| v.parse().ok()).unwrap_or(quiet);
     tracing_subscriber::fmt()
         .with_writer(std::io::stderr)
         .with_max_level(log_level)

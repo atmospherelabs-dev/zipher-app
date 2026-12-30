@@ -155,13 +155,14 @@ class HitlWatchService {
 
   /// A `zipher://pair` link was opened or scanned. Never pairs silently:
   /// shows the confirmation screen with the check code.
-  Future<void> openPairing(String uri) async {
+  /// Returns false when the link is not usable.
+  Future<bool> openPairing(String uri) async {
     final rust_engine.HitlPairingPreview preview;
     try {
       preview = await rust_engine.hitlPreviewPairing(uri: uri);
     } catch (e) {
       _log.w('[HITL] Ignored an invalid pairing link: $e');
-      return;
+      return false;
     }
     // A link that launches the app can arrive while it is still unlocking or
     // loading the wallet. Wait for the navigator instead of dropping it.
@@ -172,13 +173,15 @@ class HitlWatchService {
     }
     if (context == null || !context.mounted) {
       _log.w('[HITL] Pairing link arrived but the app never became ready');
-      return;
+      return false;
     }
     try {
       GoRouter.of(context).push('/hitl/pair', extra: HitlPairingArgs(uri, preview));
       _log.i('[HITL] Showing pairing confirmation');
+      return true;
     } catch (e) {
       _log.e('[HITL] Could not open pairing confirmation: $e');
+      return false;
     }
   }
 

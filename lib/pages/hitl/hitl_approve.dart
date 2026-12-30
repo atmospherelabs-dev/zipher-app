@@ -179,6 +179,9 @@ class _HitlApprovePageState extends State<HitlApprovePage> {
         ],
         HitlCard(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            // The wallet open on this phone is not the one that pays.
+            const HitlDetail(label: 'From', value: 'Your agent’s wallet, on your computer'),
+            const Gap(ZipherSpacing.md),
             HitlDetail(
               label: 'To',
               value: groupAddress(_req.address),

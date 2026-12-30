@@ -4,6 +4,8 @@ import 'package:gap/gap.dart';
 
 import '../../services/hitl_watch_service.dart';
 import '../../zipher_theme.dart';
+import '../scan.dart';
+import '../utils.dart';
 import 'hitl_widgets.dart';
 
 /// The paired agent at a glance: who it is, how it reaches you, and how to
@@ -74,7 +76,29 @@ class _HitlAgentPageState extends State<HitlAgentPage> {
     );
   }
 
-  Widget _notPaired() => ListView(
+  Future<void> _scan() async {
+    HapticFeedback.selectionClick();
+    final code = await scanQRCode(context, validator: hitlPairingCodeProblem);
+    if (code.isEmpty) return;
+    if (!await svc.openPairing(code.trim())) {
+      showSnackBar('This pairing code can’t be used. Run zipher pair again for a new one.');
+    }
+  }
+
+  Widget _notPaired() => Column(children: [
+        Expanded(child: _notPairedText()),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(
+              ZipherColors.pagePadding, ZipherSpacing.smMd, ZipherColors.pagePadding, ZipherSpacing.sm),
+          child: ZipherWidgets.gradientButton(
+              label: 'Scan Pairing Code',
+              icon: Icons.qr_code_scanner_rounded,
+              width: double.infinity,
+              onPressed: _scan),
+        ),
+      ]);
+
+  Widget _notPairedText() => ListView(
         padding: const EdgeInsets.all(ZipherColors.pagePadding),
         children: [
           if (svc.pairAgain) ...const [
@@ -97,8 +121,8 @@ class _HitlAgentPageState extends State<HitlAgentPage> {
                       fontFamilyFallback: hitlMonoFallback,
                       color: ZipherColors.text90)),
               TextSpan(
-                  text: ' on your computer and scan the code with Zipher. '
-                      'Your agent will then ask this phone before it pays.'),
+                  text: ' on your computer, then scan the code it shows. '
+                      'Your agent pays from its own wallet, and will ask this phone first.'),
             ]),
             textAlign: TextAlign.center,
             style: TextStyle(color: ZipherColors.text60, fontSize: 15, height: 1.4),
@@ -151,6 +175,7 @@ class _HitlAgentPageState extends State<HitlAgentPage> {
               padding: const EdgeInsets.all(ZipherSpacing.md),
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: const [
                 _Fact(icon: Icons.check_circle_outline_rounded, text: 'Asks you to approve its payments.'),
+                _Fact(icon: Icons.computer_rounded, text: 'Pays from its own wallet on your computer, not from this phone.'),
                 _Fact(icon: Icons.block_rounded, text: 'Can’t see your balance, your history or this wallet.'),
                 _Fact(icon: Icons.block_rounded, text: 'Can’t send from this phone or change its settings.'),
                 _Fact(icon: Icons.lock_rounded, text: 'Requests are end-to-end encrypted; only this phone can read them.'),
@@ -208,6 +233,11 @@ class _HitlAgentPageState extends State<HitlAgentPage> {
     ]);
   }
 }
+
+/// Keeps the scanner open on anything but a pairing code.
+String? hitlPairingCodeProblem(String? code) => (code ?? '').trim().startsWith('zipher://pair?')
+    ? null
+    : 'Not a pairing code. Run zipher pair on your computer to get one.';
 
 class _Fact extends StatelessWidget {
   final IconData icon;

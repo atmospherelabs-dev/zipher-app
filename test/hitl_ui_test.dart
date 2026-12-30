@@ -81,6 +81,7 @@ void main() {
     await shoot(tester, '1-approve-review', HitlApprovePage(request: request), () {
       expect(find.text('1.5 ZEC'), findsOneWidget);
       expect(find.text('+ 0.0001 ZEC network fee'), findsOneWidget);
+      expect(find.text('Your agent’s wallet, on your computer'), findsOneWidget);
       expect(find.text('Approve'), findsOneWidget);
       expect(find.textContaining('u1qx 7k3m'), findsOneWidget);
       // The countdown stays in view above the buttons.
@@ -230,16 +231,26 @@ void main() {
     });
   });
 
+  test('the pairing scanner takes only pairing codes', () {
+    expect(hitlPairingCodeProblem('zipher://pair?v=2&r=x'), isNull);
+    expect(hitlPairingCodeProblem(' zipher://pair?v=2&r=x\n'), isNull);
+    for (final other in [null, '', 'zcash:u1abc', 'https://example.com/zipher://pair?']) {
+      expect(hitlPairingCodeProblem(other), isNotNull);
+    }
+  });
+
   testWidgets('agent screen', (tester) async {
     HitlWatchService.instance.debugSetPaired('Claude on MacBook Pro');
     await shoot(tester, '4-agent', const HitlAgentPage(), () {
       expect(find.text('Claude on MacBook Pro'), findsOneWidget);
       expect(find.text('Unpair Agent'), findsOneWidget);
       expect(find.textContaining('Can’t send from this phone'), findsOneWidget);
+      expect(find.textContaining('Pays from its own wallet'), findsOneWidget);
     });
     HitlWatchService.instance.debugSetPaired(null);
     await shoot(tester, '4b-agent-none', const HitlAgentPage(), () {
       expect(find.text('No agent paired'), findsOneWidget);
+      expect(find.text('Scan Pairing Code'), findsOneWidget);
     });
   });
 

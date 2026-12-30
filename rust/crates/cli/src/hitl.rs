@@ -21,7 +21,7 @@ pub async fn cmd_pair(cfg: &Config, agent_name: &str, relay_url: Option<&str>, n
     let start = &session.start;
 
     println!();
-    println!("  Scan this with Zipher on your phone (Settings > Agent approvals):");
+    println!("  Scan this with Zipher on your phone (More > Agent > Scan Pairing Code):");
     println!();
     match qrcode::QrCode::new(start.uri.as_bytes()) {
         Ok(code) => {
