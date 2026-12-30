@@ -26,6 +26,8 @@ class ZcashCoin extends CoinBase {
     LWInstance("Fastz.cash (SA)", "https://sa.fastz.cash:443"),
     LWInstance("Fastz.cash (EU)", "https://eu.fastz.cash:443"),
     LWInstance("Fastz.cash (AP)", "https://ap.fastz.cash:443"),
+    LWInstance("Zec.rocks (zero-indexer)", "https://zero.zec.rocks:443"),
+    LWInstance("Fastz.cash (zero-indexer)", "https://shield.fastz.cash:443"),
   ];
   int defaultAddrMode = 0;
   int defaultUAType = 7; // TSO
