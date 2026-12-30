@@ -105,52 +105,6 @@ class SecureKeyStore {
     }
   }
 
-  // ── FROST key-share storage (no seed phrase exists for threshold wallets) ──
-
-  static String _frostKeyPackageKey(String walletId) =>
-      'frost_key_package_$walletId';
-
-  static Future<void> storeFrostKeyPackage(
-      String walletId, String keyPackage) async {
-    await _storage.write(key: _frostKeyPackageKey(walletId), value: keyPackage);
-  }
-
-  static Future<String?> getFrostKeyPackage(String walletId) async {
-    try {
-      return await _storage.read(key: _frostKeyPackageKey(walletId));
-    } on PlatformException catch (e) {
-      _logger.e('Keystore read failed for FROST wallet $walletId: $e');
-      return null;
-    }
-  }
-
-  static Future<void> deleteFrostKeyPackage(String walletId) async {
-    await _storage.delete(key: _frostKeyPackageKey(walletId));
-  }
-
-  static String _frostRelayPrivateKeyKey(String walletId) =>
-      'frost_relay_private_key_$walletId';
-
-  static Future<void> storeFrostRelayPrivateKey(
-      String walletId, String privateKeyHex) async {
-    await _storage.write(
-        key: _frostRelayPrivateKeyKey(walletId), value: privateKeyHex);
-  }
-
-  static Future<String?> getFrostRelayPrivateKey(String walletId) async {
-    try {
-      return await _storage.read(key: _frostRelayPrivateKeyKey(walletId));
-    } on PlatformException catch (e) {
-      _logger.e('Keystore read failed for FROST relay key $walletId: $e');
-      return null;
-    }
-  }
-
-  static Future<void> deleteFrostMaterial(String walletId) async {
-    await deleteFrostKeyPackage(walletId);
-    await _storage.delete(key: _frostRelayPrivateKeyKey(walletId));
-  }
-
   // ── DB encryption key ──
 
   static const _dbKeyPrefix = 'db_cipher_key_';

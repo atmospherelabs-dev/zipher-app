@@ -6,7 +6,6 @@ use zcash_protocol::consensus::Network;
 mod benchmark;
 mod daemon;
 mod evm_swap;
-mod frost;
 mod helpers;
 mod hitl;
 mod market;
@@ -136,10 +135,6 @@ enum Commands {
     /// Polymarket discovery via Gamma API (read-only; no wallet)
     #[command(subcommand)]
     Polymarket(PolymarketCmd),
-
-    /// FROST threshold wallet utilities
-    #[command(subcommand)]
-    Frost(FrostCmd),
 
     /// Start a paid HTTP API server (x402 pay-per-call)
     Serve {
@@ -607,48 +602,6 @@ enum X402Cmd {
 }
 
 #[derive(Subcommand)]
-enum FrostCmd {
-    /// Run a local 2-of-3 DKG + signing + aggregate self-test
-    SelfTest,
-    /// Smoke-test frostd challenge/login/session over HTTPS
-    RelaySmoke {
-        /// Relay URL
-        #[arg(long, default_value = "https://frost.atmospherelabs.dev")]
-        relay: String,
-    },
-    /// Create a local FROST Orchard viewing wallet from simulated DKG
-    WalletCreate {
-        /// Wallet birthday height
-        #[arg(long)]
-        birthday: u32,
-    },
-    /// Spend from a FROST watch-only wallet using two local key packages
-    Spend {
-        /// Destination Zcash address
-        #[arg(long)]
-        to: String,
-        /// Amount in zatoshis
-        #[arg(long)]
-        amount: u64,
-        /// First signer key package
-        #[arg(long)]
-        key1: String,
-        /// Second signer key package
-        #[arg(long)]
-        key2: String,
-        /// FROST public key package from wallet-create
-        #[arg(long)]
-        public_key_package: String,
-        /// Optional memo
-        #[arg(long)]
-        memo: Option<String>,
-        /// Broadcast after signing
-        #[arg(long)]
-        broadcast: bool,
-    },
-}
-
-#[derive(Subcommand)]
 enum IronwoodCmd {
     /// Show the SDK transfer plan (requires an unlocked signing seed)
     Plan,
@@ -955,34 +908,6 @@ async fn main() {
                 neg_risk,
             } => {
                 market::cmd_polymarket_full_bet(&cfg, token_id, amount, price, side, neg_risk).await
-            }
-        },
-        Commands::Frost(sub) => match sub {
-            FrostCmd::SelfTest => frost::cmd_frost_self_test(&cfg).await,
-            FrostCmd::RelaySmoke { relay } => frost::cmd_frost_relay_smoke(&cfg, relay).await,
-            FrostCmd::WalletCreate { birthday } => {
-                frost::cmd_frost_wallet_create(&cfg, birthday).await
-            }
-            FrostCmd::Spend {
-                to,
-                amount,
-                key1,
-                key2,
-                public_key_package,
-                memo,
-                broadcast,
-            } => {
-                frost::cmd_frost_spend(
-                    &cfg,
-                    to,
-                    amount,
-                    key1,
-                    key2,
-                    public_key_package,
-                    memo,
-                    broadcast,
-                )
-                .await
             }
         },
         Commands::Serve {

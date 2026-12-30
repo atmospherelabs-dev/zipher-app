@@ -40,10 +40,10 @@ maintainer's review, and never merge such a change automatically:
   `.gitmodules`, `lib/services/secure_key_store.dart`,
   `lib/services/wallet_service.dart`, `lib/services/wallet_registry.dart`,
   `lib/services/wallet_receive_address.dart`,
-  `lib/services/frost_service.dart`, `lib/services/cipherpay_client.dart`,
+  `lib/services/cipherpay_client.dart`,
   `lib/services/near_intents.dart`, `lib/services/gift_engine.dart`,
   `lib/services/gift_links.dart`, `lib/accounts.dart`, `lib/pages/accounts/`,
-  `lib/pages/cipherpay/`, `lib/pages/frost/`, `lib/pages/hitl/`,
+  `lib/pages/cipherpay/`, `lib/pages/hitl/`,
   `lib/pages/gifts/`, `lib/pages/sensitive_qr.dart`,
   `lib/pages/more/backup.dart`.
 - MCP server, CLI package and agent skills: `rust/crates/mcp-server/`, `npm/`,

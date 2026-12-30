@@ -14,7 +14,6 @@ import 'main.dart';
 import 'pages/utils.dart';
 import 'router.dart';
 import 'sent_memos_db.dart';
-import 'services/frost_watch_service.dart';
 import 'services/hitl_watch_service.dart';
 import 'services/ironwood_watch_service.dart';
 import 'zipher_theme.dart';
@@ -38,12 +37,7 @@ Future<void> initNotifications() async {
   );
   await flutterLocalNotificationsPlugin.initialize(
     settings,
-    onDidReceiveNotificationResponse: onNotificationResponse,
   );
-}
-
-void onNotificationResponse(NotificationResponse response) {
-  FrostWatchService.instance.handleNotificationPayload(response.payload);
 }
 
 class App extends StatefulWidget {
@@ -56,7 +50,6 @@ class _AppState extends State<App> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    FrostWatchService.instance.start();
     HitlWatchService.instance.init().then((_) {
       HitlWatchService.instance.start();
     });
@@ -65,7 +58,6 @@ class _AppState extends State<App> with WidgetsBindingObserver {
 
   @override
   void dispose() {
-    FrostWatchService.instance.stop();
     HitlWatchService.instance.stop();
     IronwoodWatchService.instance.stop();
     WidgetsBinding.instance.removeObserver(this);
@@ -75,7 +67,6 @@ class _AppState extends State<App> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
-      FrostWatchService.instance.onAppResumed();
       HitlWatchService.instance.onAppResumed();
       IronwoodWatchService.instance.onAppResumed();
     }

@@ -5,7 +5,6 @@ pub mod evm;
 pub mod evm_pay;
 pub mod evm_swap;
 pub mod fees;
-pub mod frost;
 pub mod gift;
 pub mod hitl;
 pub(crate) mod hitl_net;

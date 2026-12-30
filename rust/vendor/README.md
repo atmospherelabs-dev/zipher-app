@@ -73,8 +73,7 @@ migration.
   and the GetStandardFee unary client method from lightwallet-protocol v0.6.0.
   The exact reference proto and checksum are included. This is an additive
   protocol backport, not regeneration of every protocol type.
-- Keep one crypto family. Common 4's separated reddsa-frost package replaces the
-  former reddsa frost feature. RNG adapters preserve the existing random stream
+- Keep one crypto family. RNG adapters preserve the existing random stream
   at old SDK interfaces. Common 4's published PCZT finalizer, signer and prover
   obtain randomness from their OS CSPRNG; the adapted migration 0.2 API retains
   its RNG argument while calling those released roles.
@@ -101,7 +100,7 @@ boundary and disposable-wallet tests are needed in addition to graph checks.
 No graph or unit test alone establishes compatibility with every historical
 wallet database, live settlement, reorg recovery, or mobile background operation.
 
-## SQLCipher 4.20 and frost-core (2026-11-22)
+## SQLCipher 4.20 (2026-11-22)
 
 - `libsqlite3-sys` 0.35.0 keeps rusqlite 0.37's interface but bundles the
   SQLCipher 4.20.0 amalgamation (SQLite 3.54.1) from
@@ -112,6 +111,3 @@ wallet database, live settlement, reorg recovery, or mobile background operation
   accepts the version-only audit match only for these exact source hashes.
   `crates/engine/tests/sqlcipher_compatibility.rs` opens a database written by
   the previous SQLCipher 4.6 / SQLite 3.46.1 build.
-- `frost-core` 3.0.0 is unchanged except that postcard's default features are
-  off. It only uses `to_allocvec`/`from_bytes`; this removes heapless 0.7
-  (RUSTSEC-2026-0574 to -0582).

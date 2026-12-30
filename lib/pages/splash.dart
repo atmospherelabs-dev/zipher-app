@@ -21,7 +21,6 @@ import '../appsettings.dart';
 import '../coin/coins.dart';
 import '../services/cipherpay_client.dart';
 import '../services/zip321.dart' show Zip321Exception;
-import '../services/frost_watch_service.dart';
 import '../services/hitl_watch_service.dart';
 import '../services/ironwood_watch_service.dart';
 import '../services/network_mode.dart';
@@ -650,19 +649,6 @@ StreamSubscription? subUniLinks;
 
 void handleUri(Uri uri) async {
   final raw = uri.toString();
-
-  // FROST co-signer approval deep links:
-  // zipher://frost/approve?session_id=...&wallet_id=...
-  if (uri.scheme == 'zipher' &&
-      uri.host == 'frost' &&
-      uri.pathSegments.isNotEmpty &&
-      uri.pathSegments.first == 'approve') {
-    final context = rootNavigatorKey.currentContext;
-    if (context == null) return;
-    if (aa.id == 0) return;
-    await FrostWatchService.instance.openApprovalFromUri(uri);
-    return;
-  }
 
   // Agent pairing link: zipher://pair?v=2&r=...&c=...
   // Opens a confirmation screen; never pairs silently.

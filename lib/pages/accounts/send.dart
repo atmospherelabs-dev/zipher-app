@@ -9,7 +9,6 @@ import '../../accounts.dart';
 import '../../appsettings.dart';
 import '../../generated/intl/messages.dart';
 import '../../router.dart' show InvoicePayArgs;
-import '../../pages/frost/frost_sign_coordinator.dart';
 import '../../services/cipherpay_client.dart';
 import '../../services/wallet_service.dart';
 import '../../services/zip321.dart';
@@ -105,10 +104,7 @@ class _QuickSendState extends State<QuickSendPage> with WithLoadingAnimation {
   Future<void> _loadNoteCount() async {
     try {
       final wallet = WalletService.instance;
-      // Shared wallets sign with co-signers, which combining does not support.
-      final count = await wallet.isActiveFrostWallet()
-          ? 0
-          : await wallet.spendableNoteCount();
+      final count = await wallet.spendableNoteCount();
       if (mounted) setState(() => _noteCount = count);
     } catch (_) {}
   }
@@ -615,18 +611,7 @@ class _QuickSendState extends State<QuickSendPage> with WithLoadingAnimation {
   Future<void> _executeConfirmedSend(
       ({int revision, String walletId, bool testnet}) review) async {
     if (mounted) {
-      if (await WalletService.instance.isActiveFrostWallet()) {
-        GoRouter.of(context).push(
-          '/frost/sign',
-          extra: FrostSignCoordinatorArgs(
-            destination: _addressController.text.trim(),
-            zatoshis: _amountZat,
-            memoPreview: _memoText.isNotEmpty ? _memoText : null,
-          ),
-        );
-      } else {
-        GoRouter.of(context).go('/account/submit_tx', extra: review);
-      }
+      GoRouter.of(context).go('/account/submit_tx', extra: review);
     }
   }
 
