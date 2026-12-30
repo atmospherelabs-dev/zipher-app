@@ -64,7 +64,7 @@ where
     use zcash_client_backend::data_api::error::Error;
     match &e {
         Error::InsufficientFunds { available, required } => anyhow::anyhow!(
-            "InsufficientFunds: {} zatoshis can be spent now, {} are needed with the fee",
+            "InsufficientFunds: {} zatoshis can be spent now, {} are needed with the fee. If a payment is still confirming, its change is spendable once it confirms: sync and retry then",
             u64::from(*available),
             u64::from(*required)
         ),
@@ -1026,7 +1026,8 @@ mod broadcast_outcome_tests {
             required: Zatoshis::const_from_u64(2005),
         })
         .to_string();
-        assert_eq!(funds, "InsufficientFunds: 5 zatoshis can be spent now, 2005 are needed with the fee");
+        assert!(funds.starts_with("InsufficientFunds: 5 zatoshis can be spent now, 2005 are needed with the fee"));
+        assert!(funds.contains("still confirming"));
         assert!(proposal_error(E::ScanRequired).to_string().contains("not synced"));
     }
 

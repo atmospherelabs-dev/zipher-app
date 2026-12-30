@@ -26,7 +26,10 @@ zipher --testnet --human balance
 
 zipher --testnet send propose --to <address> --amount 100000
 zipher --testnet send confirm
+zipher --testnet transactions     # height 0 means still confirming
 ```
+
+After a payment, the change shows as pending until the payment confirms, usually within a few minutes. It can be the whole balance. Sync again to spend it.
 
 Testnet and mainnet wallets are kept apart, in `~/.zipher/testnet` and `~/.zipher/mainnet`. For the MCP server, set `ZIPHER_TESTNET=1`.
 
