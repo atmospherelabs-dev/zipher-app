@@ -140,6 +140,7 @@
 	"newPassword": "Nova Palavra-Passe",
 	"newPasswordsDoNotMatch": "As novas senhas não coincidem",
 	"next": "Próximo",
+	"authenticationNotConfirmed": "Não foi possível confirmar sua identidade",
 	"noAuthenticationMethod": "Nenhum método de autenticação",
 	"noDbPassword": "A base de dados deve ser criptografada para proteger aberto/gasto",
 	"noRemindBackup": "Não me lembre",

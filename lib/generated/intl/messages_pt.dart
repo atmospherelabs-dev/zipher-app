@@ -450,6 +450,10 @@ class SPt extends S {
   String get next => 'Próximo';
 
   @override
+  String get authenticationNotConfirmed =>
+      'Não foi possível confirmar sua identidade';
+
+  @override
   String get noAuthenticationMethod => 'Nenhum método de autenticação';
 
   @override

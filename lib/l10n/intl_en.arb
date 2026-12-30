@@ -140,6 +140,7 @@
 	"newPassword": "New Password",
 	"newPasswordsDoNotMatch": "New passwords do not match",
 	"next": "Next",
+	"authenticationNotConfirmed": "Couldn’t confirm it’s you",
 	"noAuthenticationMethod": "No Authentication Method",
 	"noDbPassword": "Database must be encrypted to protect open/spend",
 	"noRemindBackup": "Do not remind me",

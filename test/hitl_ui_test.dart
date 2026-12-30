@@ -83,6 +83,10 @@ void main() {
       expect(find.text('+ 0.0001 ZEC network fee'), findsOneWidget);
       expect(find.text('Approve'), findsOneWidget);
       expect(find.textContaining('u1qx 7k3m'), findsOneWidget);
+      // The countdown stays in view above the buttons.
+      final countdown = tester.getRect(find.textContaining(RegExp(r'^\d:\d\d$')));
+      expect(countdown.bottom, lessThan(tester.getRect(find.text('Approve')).top));
+      expect(find.ancestor(of: find.byType(LinearProgressIndicator), matching: find.byType(ListView)), findsNothing);
     });
   });
 
@@ -139,7 +143,7 @@ void main() {
     );
     await tester.pumpWidget(MaterialApp(theme: ZipherTheme.dark, home: HitlApprovePage(request: behind)));
     await tester.pump(const Duration(seconds: 2));
-    expect(find.text('Expired'), findsNothing);
+    expect(find.textContaining('This request expired'), findsNothing);
     expect(find.text('Approve'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });

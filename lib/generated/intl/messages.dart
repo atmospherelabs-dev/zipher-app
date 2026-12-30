@@ -947,6 +947,12 @@ abstract class S {
   /// **'Next'**
   String get next;
 
+  /// No description provided for @authenticationNotConfirmed.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn’t confirm it’s you'**
+  String get authenticationNotConfirmed;
+
   /// No description provided for @noAuthenticationMethod.
   ///
   /// In en, this message translates to:

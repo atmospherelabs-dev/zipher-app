@@ -312,3 +312,26 @@ async fn manual_phone_flow() {
     }
     unpair(&dir).await.unwrap();
 }
+
+/// Manual check: sends one more request on a pairing that `manual_phone_flow`
+/// keeps open (`ZIPHER_TEST_KEEP_PAIRED_SECS`), so answering can be tried
+/// again without pairing again.
+#[tokio::test]
+#[ignore]
+async fn manual_phone_ask() {
+    let dir = std::env::var("ZIPHER_TEST_PAIRED_DIR").expect("ZIPHER_TEST_PAIRED_DIR");
+    let mut ask = input(20_000_000);
+    ask.address = "u1qx7k3m9wz2vpr5hd8lyn4ecaf6tjgs0ux3wq8m2n7vldk9pz4h6rc5ty8gj2fe3sa0kw7xnl";
+    ask.memo = Some("Invoice #1042 — hosting for December");
+    let req = request_approval(&dir, ask).await.unwrap();
+    println!("request sent");
+    loop {
+        match check_approval(&dir, &req).await.unwrap() {
+            ApprovalOutcome::Pending => tokio::time::sleep(Duration::from_secs(2)).await,
+            other => {
+                println!("outcome: {other:?}");
+                break;
+            }
+        }
+    }
+}

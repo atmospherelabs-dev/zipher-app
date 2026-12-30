@@ -220,23 +220,6 @@ class _HitlApprovePageState extends State<HitlApprovePage> {
             ]),
           ),
         ],
-        const Gap(ZipherSpacing.md),
-        Row(children: [
-          Expanded(
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(ZipherRadius.full),
-              child: LinearProgressIndicator(
-                value: _remaining / _window,
-                minHeight: 3,
-                backgroundColor: ZipherColors.border,
-                color: _remaining < 60 ? ZipherColors.warm : ZipherColors.cyan,
-              ),
-            ),
-          ),
-          const Gap(ZipherSpacing.smMd),
-          Text(expired ? 'Expired' : '$mins:$secs',
-              style: const TextStyle(color: ZipherColors.text40, fontSize: 13, fontFamily: 'JetBrainsMono', fontFamilyFallback: hitlMonoFallback)),
-        ]),
         const Gap(ZipherSpacing.lg),
       ],
     );
@@ -249,6 +232,30 @@ class _HitlApprovePageState extends State<HitlApprovePage> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          if (!expired) ...[
+            // Pinned with the buttons, so long details can't hide it.
+            Row(children: [
+              Expanded(
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(ZipherRadius.full),
+                  child: LinearProgressIndicator(
+                    value: _remaining / _window,
+                    minHeight: 3,
+                    backgroundColor: ZipherColors.border,
+                    color: _remaining < 60 ? ZipherColors.warm : ZipherColors.cyan,
+                  ),
+                ),
+              ),
+              const Gap(ZipherSpacing.smMd),
+              Text('$mins:$secs',
+                  style: const TextStyle(
+                      color: ZipherColors.text40,
+                      fontSize: 13,
+                      fontFamily: 'JetBrainsMono',
+                      fontFamilyFallback: hitlMonoFallback)),
+            ]),
+            const Gap(ZipherSpacing.smMd),
+          ],
           if (expired) ...[
             const Text('This request expired. Ask your agent to try again if you still want to send it.',
                 textAlign: TextAlign.center, style: TextStyle(color: ZipherColors.text60, fontSize: 14, height: 1.4)),

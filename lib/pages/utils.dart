@@ -217,11 +217,16 @@ Future<bool> authenticate(BuildContext context, String reason) async {
       return true;
     }
   } on PlatformException catch (e) {
+    if (!context.mounted) return false;
+    // Other codes also cover a timeout or a failed attempt.
+    final notSetUp = e.code == 'PasscodeNotSet' || e.code == 'NotEnrolled';
     await showDialog(
         context: context,
         barrierDismissible: true,
         builder: (context) => AlertDialog(
-            title: Text(S.of(context).noAuthenticationMethod),
+            title: Text(notSetUp
+                ? S.of(context).noAuthenticationMethod
+                : S.of(context).authenticationNotConfirmed),
             content: Text(e.message ?? '')));
   }
   return false;
