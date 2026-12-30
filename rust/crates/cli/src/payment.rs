@@ -467,7 +467,7 @@ async fn swap_for_payment(
     }
     Err(anyhow::anyhow!(
         "The swap has not finished after 5 minutes and the payment was not made. ZEC sent as {txid}. \
-         Wait for `zipher-cli swap status --deposit-address {deposit}` to succeed before paying again, \
+         Wait for `zipher swap status --deposit-address {deposit}` to succeed before paying again, \
          or the ZEC will be swapped twice."
     ))
 }

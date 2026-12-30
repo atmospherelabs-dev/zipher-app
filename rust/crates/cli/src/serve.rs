@@ -323,7 +323,7 @@ pub async fn cmd_serve(
         Ok(addrs) if !addrs.is_empty() => addrs[0].address.clone(),
         _ => {
             eprintln!(
-                "Error: No wallet address available. Create a wallet first: zipher-cli wallet init"
+                "Error: No wallet address available. Create a wallet first: zipher wallet init"
             );
             std::process::exit(1);
         }

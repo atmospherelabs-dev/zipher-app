@@ -52,6 +52,29 @@ pub(crate) type ProposalType =
 
 use zcash_client_sqlite::util::SystemClock;
 
+/// Says what to do about the two refusals people meet, instead of the SDK's
+/// debug output. The app and MCP server look for `InsufficientFunds` and
+/// `not synced` in these.
+fn proposal_error<A, B, C, D, E, F>(
+    e: zcash_client_backend::data_api::error::Error<A, B, C, D, E, F>,
+) -> anyhow::Error
+where
+    zcash_client_backend::data_api::error::Error<A, B, C, D, E, F>: std::fmt::Debug,
+{
+    use zcash_client_backend::data_api::error::Error;
+    match &e {
+        Error::InsufficientFunds { available, required } => anyhow::anyhow!(
+            "InsufficientFunds: {} zatoshis can be spent now, {} are needed with the fee",
+            u64::from(*available),
+            u64::from(*required)
+        ),
+        Error::ScanRequired => anyhow::anyhow!(
+            "The wallet is not synced yet (ScanRequired). Sync again in a minute, then retry"
+        ),
+        _ => anyhow::anyhow!("Proposal failed: {e:?}"),
+    }
+}
+
 /// SDK selection, change and construction use the same reviewed fee rule.
 fn propose_wallet_transfer(
     db: &mut DbType,
@@ -96,7 +119,7 @@ fn propose_wallet_transfer(
         None,
         None,
     )
-    .map_err(|e| anyhow::anyhow!("Proposal failed: {:?}", e))
+    .map_err(proposal_error)
 }
 
 // ---------------------------------------------------------------------------
@@ -630,7 +653,7 @@ pub async fn propose_send(
             &LockedInputPolicy::default(),
             None,
         )
-        .map_err(|e| anyhow::anyhow!("Proposal failed: {:?}", e))?;
+        .map_err(proposal_error)?;
 
         let (send_amount, fee) = proposal_totals(&proposal)?;
 
@@ -654,13 +677,7 @@ pub async fn propose_send(
             send_zat,
             memo_bytes,
         )
-        .map_err(|e| {
-            if priority {
-                anyhow::anyhow!("Priority proposal failed: {:?}", e)
-            } else {
-                anyhow::anyhow!("Proposal failed: {:?}", e)
-            }
-        })?;
+        .map_err(|e| if priority { e.context("Priority proposal failed") } else { e })?;
 
         let (_, fee) = proposal_totals(&proposal)?;
         if priority {
@@ -968,6 +985,18 @@ fn broadcast_targets(known: &[String], primary: &str) -> Vec<String> {
 #[cfg(test)]
 mod broadcast_outcome_tests {
     use super::*;
+
+    #[test]
+    fn refusals_say_what_to_do() {
+        type E = zcash_client_backend::data_api::error::Error<(), (), (), (), (), ()>;
+        let funds = proposal_error(E::InsufficientFunds {
+            available: Zatoshis::const_from_u64(5),
+            required: Zatoshis::const_from_u64(2005),
+        })
+        .to_string();
+        assert_eq!(funds, "InsufficientFunds: 5 zatoshis can be spent now, 2005 are needed with the fee");
+        assert!(proposal_error(E::ScanRequired).to_string().contains("not synced"));
+    }
 
     #[test]
     fn broadcast_reaches_one_server_per_operator() {

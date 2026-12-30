@@ -115,6 +115,26 @@ fn err_code_response(code: &str, message: &str) -> String {
     .unwrap()
 }
 
+/// Whether a tool's answer reports a failure. Waiting for the phone is not one.
+fn is_failure(answer: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(answer)
+        .ok()
+        .and_then(|v| v["error_code"].as_str().map(|c| c != SUCCESS && c != APPROVAL_PENDING))
+        .unwrap_or(false)
+}
+
+/// Anything unclear is refused: a typo must never select mainnet.
+fn parse_testnet(value: &str) -> anyhow::Result<bool> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "1" | "true" | "yes" => Ok(true),
+        "" | "0" | "false" | "no" => Ok(false),
+        other => anyhow::bail!("ZIPHER_TESTNET is {other:?}: use 1 for testnet or 0 for mainnet"),
+    }
+}
+
+/// The phase the engine reports once every block is scanned.
+const CAUGHT_UP: &str = "caught_up";
+
 // ---------------------------------------------------------------------------
 // Parameter structs for tools
 // ---------------------------------------------------------------------------
@@ -505,7 +525,7 @@ impl ZipherMcpServer {
         ok_response(WalletStatus {
             synced_height: progress.synced_height,
             latest_height: progress.latest_height,
-            is_syncing: progress.is_syncing,
+            is_syncing: progress.is_syncing && progress.phase != CAUGHT_UP,
             balance,
             address,
             policy,
@@ -911,7 +931,10 @@ impl ZipherMcpServer {
 
     #[tool(description = "Get current sync status: synced height, latest height, whether syncing, any connection errors")]
     async fn sync_status(&self) -> String {
-        let progress = zipher_engine::sync::get_progress().await;
+        let mut progress = zipher_engine::sync::get_progress().await;
+        // The background task never ends, so an agent waiting for this to turn
+        // false would wait forever.
+        progress.is_syncing &= progress.phase != CAUGHT_UP;
         ok_response(progress)
     }
 
@@ -1879,13 +1902,30 @@ impl ZipherMcpServer {
 
 #[tool_handler]
 impl ServerHandler for ZipherMcpServer {
+    /// The tools answer with an `error_code`. Set the protocol's own error flag
+    /// from it too, for clients that look only at that.
+    async fn call_tool(
+        &self,
+        request: rmcp::model::CallToolRequestParams,
+        context: rmcp::service::RequestContext<rmcp::RoleServer>,
+    ) -> Result<rmcp::model::CallToolResponse, rmcp::ErrorData> {
+        let call = rmcp::handler::server::tool::ToolCallContext::new(self, request, context);
+        let mut response = Self::tool_router().call(call).await?;
+        if let rmcp::model::CallToolResponse::Complete(result) = &mut response {
+            if result.content.iter().filter_map(|c| c.as_text()).any(|t| is_failure(&t.text)) {
+                result.is_error = Some(true);
+            }
+        }
+        Ok(response)
+    }
+
     fn get_info(&self) -> ServerConfig {
         let mut info = rmcp::model::Implementation::from_build_env();
         info.name = "zipher-mcp-server".into();
         info.version = env!("CARGO_PKG_VERSION").into();
         info.title = Some("Zipher — Shielded Wallet for AI Agents".into());
         info.description = Some("Headless Zcash wallet with encrypted vault, spending policies, and x402 paywall access".into());
-        info.website_url = Some("https://zipher.app".into());
+        info.website_url = Some("https://zipher.to".into());
 
         // Clients skip tools/list unless the server says it has tools.
         ServerConfig::new(rmcp::model::ServerCapabilities::builder().enable_tools().build())
@@ -1979,7 +2019,7 @@ async fn main() -> Result<()> {
         tracing::info!("Process hardened: ptrace blocked");
     }
 
-    let testnet = std::env::var("ZIPHER_TESTNET").unwrap_or_default() == "1";
+    let testnet = parse_testnet(&std::env::var("ZIPHER_TESTNET").unwrap_or_default())?;
     let network = if testnet { Network::TestNetwork } else { Network::MainNetwork };
     let default_server = if testnet { DEFAULT_TESTNET_SERVER } else { DEFAULT_MAINNET_SERVER };
     let server_url = std::env::var("ZIPHER_SERVER").unwrap_or_else(|_| default_server.to_string());
@@ -2372,6 +2412,22 @@ mod security_tests {
             zipher_engine::hitl::ApprovalOutcome::Approved, "the decision must still be waiting");
         std::env::remove_var("CIPHERPAY_URL");
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn failures_are_flagged_but_waiting_for_the_phone_is_not() {
+        assert!(is_failure(&err_code_response(POLICY_EXCEEDED, "over the limit")));
+        assert!(is_failure(&err_response(&anyhow::anyhow!("InsufficientFunds: 0"))));
+        assert!(!is_failure(&err_code_response(APPROVAL_PENDING, "waiting")));
+        assert!(!is_failure(&ok_response("done")));
+        assert!(!is_failure("plain text"));
+    }
+
+    #[test]
+    fn an_unclear_testnet_setting_never_selects_mainnet() {
+        for yes in ["1", "true", "TRUE", " yes "] { assert!(parse_testnet(yes).unwrap(), "{yes}"); }
+        for no in ["", "0", "false"] { assert!(!parse_testnet(no).unwrap(), "{no}"); }
+        for unclear in ["testnet", "2", "ture"] { assert!(parse_testnet(unclear).is_err(), "{unclear}"); }
     }
 
     #[test]

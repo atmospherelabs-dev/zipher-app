@@ -106,7 +106,7 @@ pub fn validate_ows_passphrase(value: Option<String>) -> Result<SecretString> {
         _ => anyhow::bail!(
             "Set OWS_PASSPHRASE to a nonempty secret before creating, restoring or unlocking \
              a wallet. Empty-passphrase vaults are not unlocked by Zipher. Existing recovery \
-             material is unchanged; see docs/cli-wallet-security.md for explicit migration."
+             material is unchanged; see https://github.com/atmospherelabs-dev/zipher-app/blob/main/docs/cli-wallet-security.md for explicit migration."
         ),
     }
 }
@@ -122,7 +122,7 @@ pub fn reject_legacy_seed(data_dir: &str) -> Result<()> {
              Zipher will not read, delete or migrate it automatically. Keep your backup; \
              restore through --seed-stdin into a NEW --data-dir and an unused OWS_WALLET \
              name with a nonempty OWS_PASSPHRASE. Verify recovery before manually removing \
-             any original material. See docs/cli-wallet-security.md."
+             any original material. See https://github.com/atmospherelabs-dev/zipher-app/blob/main/docs/cli-wallet-security.md."
         );
     }
     Ok(())
@@ -290,7 +290,7 @@ impl PendingProposal {
         use sha2::Digest;
         let review = self.review.as_ref().ok_or_else(|| {
             anyhow::anyhow!(
-                "Legacy or unbound proposal; run `zipher-cli send propose` and review again"
+                "Legacy or unbound proposal; run `zipher send propose` and review again"
             )
         })?;
         // An integrity binding for the persisted review, not a substitute for
@@ -316,18 +316,18 @@ impl PendingProposal {
     pub fn validate_review(&self, cfg: &Config, now: u64) -> Result<&PendingReview> {
         let review = self.review.as_ref().ok_or_else(|| {
             anyhow::anyhow!(
-                "Legacy or unbound proposal; run `zipher-cli send propose` and review again"
+                "Legacy or unbound proposal; run `zipher send propose` and review again"
             )
         })?;
         zcash_protocol::consensus::BranchId::try_from(review.branch)
             .map_err(|_| anyhow::anyhow!("Unknown reviewed consensus branch; review again"))?;
         anyhow::ensure!(
             review.network == network_name(cfg.network) && review.endpoint == cfg.server_url,
-            "Payment network or server changed; run `zipher-cli send propose` and review again"
+            "Payment network or server changed; run `zipher send propose` and review again"
         );
         anyhow::ensure!(
             now >= review.created_at && now - review.created_at <= SEND_REVIEW_TTL_SECS,
-            "Payment review expired; run `zipher-cli send propose` and review again"
+            "Payment review expired; run `zipher send propose` and review again"
         );
         anyhow::ensure!(
             review.amount == self.amount && review.amount > 0 && review.fee > 0,
@@ -354,7 +354,7 @@ impl PendingProposal {
     ) -> Result<()> {
         let reviewed = self.validate_review(cfg, now)?;
         anyhow::ensure!(reviewed.amount == amount && reviewed.fee == fee && reviewed.branch == branch,
-            "Payment amount, fee or network upgrade changed since review; run `zipher-cli send propose` and approve the new totals");
+            "Payment amount, fee or network upgrade changed since review; run `zipher send propose` and approve the new totals");
         Ok(())
     }
 }
@@ -415,7 +415,7 @@ pub fn load_pending(data_dir: &str) -> Result<PendingProposal> {
     let path = pending_path(data_dir);
     if !path.exists() {
         return Err(anyhow::anyhow!(
-            "No pending proposal. Run `zipher-cli send propose` first."
+            "No pending proposal. Run `zipher send propose` first."
         ));
     }
     read_pending_path(&path)
@@ -636,7 +636,7 @@ pub async fn auto_open(cfg: &Config) -> Result<()> {
     let db_path = PathBuf::from(&cfg.data_dir).join("zipher-data.sqlite");
     if !db_path.exists() {
         return Err(anyhow::anyhow!(
-            "No wallet found in {}. Run `zipher-cli wallet init` first.",
+            "No wallet found in {}. Run `zipher wallet init` first.",
             cfg.data_dir
         ));
     }
