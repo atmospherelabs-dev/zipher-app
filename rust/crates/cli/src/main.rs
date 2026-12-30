@@ -775,7 +775,7 @@ pub fn ensure_data_dir(data_dir: &str) -> Result<()> {
 #[tokio::main]
 async fn main() {
     if std::env::args_os().any(|arg| helpers::unsafe_seed_argument(&arg)) {
-        eprintln!("--seed is no longer accepted: command arguments and shell history expose recovery words. Use `zipher wallet restore --seed-stdin` with protected redirected input and a nonempty OWS_PASSPHRASE. See docs/cli-wallet-security.md. The supplied value is not echoed or used.");
+        eprintln!("--seed is no longer accepted: command arguments and shell history expose recovery words. Use `zipher wallet restore --seed-stdin` with protected redirected input and a nonempty OWS_PASSPHRASE. See https://github.com/atmospherelabs-dev/zipher-app/blob/main/docs/cli-wallet-security.md. The supplied value is not echoed or used.");
         std::process::exit(2);
     }
     let cli = Cli::parse();
@@ -790,6 +790,7 @@ async fn main() {
             .unwrap_or(tracing::Level::WARN)
     };
     tracing_subscriber::fmt()
+        .with_writer(std::io::stderr)
         .with_max_level(log_level)
         .with_target(false)
         .init();

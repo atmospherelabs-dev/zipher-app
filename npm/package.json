@@ -1,13 +1,13 @@
 {
   "name": "@cipherpay/zipher-cli",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Headless Zcash light wallet for AI agents \u2014 CLI + MCP server",
   "license": "MIT",
   "repository": {
     "type": "git",
     "url": "https://github.com/atmospherelabs-dev/zipher-app"
   },
-  "homepage": "https://zipher.app",
+  "homepage": "https://zipher.to",
   "keywords": [
     "zcash",
     "wallet",
@@ -21,6 +21,7 @@
   ],
   "bin": {
     "zipher": "./bin/zipher",
+    "zipher-cli": "./bin/zipher",
     "zipher-mcp-server": "./bin/zipher-mcp-server"
   },
   "scripts": {

@@ -42,6 +42,8 @@ pub async fn cmd_info(cfg: &Config) {
     });
 }
 
+const NEW_WALLET_BLOCKS_BACK: u32 = 10;
+
 pub async fn cmd_wallet_init(cfg: &Config) -> Result<()> {
     let ows_passphrase = ows_passphrase()?;
     reject_legacy_seed(&cfg.data_dir)?;
@@ -64,7 +66,7 @@ pub async fn cmd_wallet_init(cfg: &Config) -> Result<()> {
             ows_wallet_name
         );
         let exported = SecretString::new(ows_lib::export_wallet(&ows_wallet_name, Some(ows_passphrase.expose_secret()), None)
-            .map_err(|_| anyhow::anyhow!("Cannot unlock the selected OWS wallet with OWS_PASSPHRASE. Existing vaults are unchanged; see docs/cli-wallet-security.md for migration."))?);
+            .map_err(|_| anyhow::anyhow!("Cannot unlock the selected OWS wallet with OWS_PASSPHRASE. Existing vaults are unchanged; see https://github.com/atmospherelabs-dev/zipher-app/blob/main/docs/cli-wallet-security.md for migration."))?);
         if !exported.expose_secret().contains(' ') || exported.expose_secret().starts_with('{') {
             return Err(anyhow::anyhow!(
                 "OWS wallet '{}' is a private-key wallet, not mnemonic. \
@@ -93,7 +95,10 @@ pub async fn cmd_wallet_init(cfg: &Config) -> Result<()> {
     ensure_data_dir(&cfg.data_dir)?;
     let default_policy = ensure_wallet_policy(&cfg.data_dir)?;
     ensure_sapling_params(&cfg.data_dir).await?;
-    let height = zipher_engine::wallet::fetch_latest_height(&cfg.server_url).await? as u32;
+    // Start a few blocks back: with nothing to scan, a new wallet can't show a
+    // balance or prepare a payment until the next block arrives.
+    let height = (zipher_engine::wallet::fetch_latest_height(&cfg.server_url).await? as u32)
+        .saturating_sub(NEW_WALLET_BLOCKS_BACK);
 
     zipher_engine::wallet::restore(
         &cfg.data_dir,
@@ -117,13 +122,19 @@ pub async fn cmd_wallet_init(cfg: &Config) -> Result<()> {
 
     zipher_engine::wallet::close().await;
 
-    let mcp_config = serde_json::json!({
+    let testnet = cfg.network == zcash_protocol::consensus::Network::TestNetwork;
+    let mut mcp_config = serde_json::json!({
         "mcpServers": {
             "zipher": {
                 "command": "zipher-mcp-server",
+                // Read from the environment, never the passphrase itself.
+                "env": { "OWS_PASSPHRASE": "${OWS_PASSPHRASE}" },
             }
         }
     });
+    if testnet {
+        mcp_config["mcpServers"]["zipher"]["env"]["ZIPHER_TESTNET"] = "1".into();
+    }
 
     #[derive(Serialize)]
     struct InitResult {
@@ -143,7 +154,11 @@ pub async fn cmd_wallet_init(cfg: &Config) -> Result<()> {
         ows_wallet: ows_wallet_name.clone(),
         policy: default_policy,
         mcp_config: mcp_config.clone(),
-        recovery_backup_command: "zipher --human wallet backup --show-recovery",
+        recovery_backup_command: if testnet {
+            "zipher --testnet --human wallet backup --show-recovery"
+        } else {
+            "zipher --human wallet backup --show-recovery"
+        },
     };
 
     print_ok(result, cfg.human, |r| {
@@ -451,20 +466,29 @@ pub async fn cmd_balance(cfg: &Config) -> Result<()> {
     print_ok(&balance, cfg.human, |b| {
         let total = balance_total(b);
         let total_zec = total as f64 / 1e8;
-        println!("Balance: {:.8} ZEC ({} zat)", total_zec, total);
-        println!();
-        println!("  Shielded (Ironwood): {} zat", b.ironwood);
-        println!("  Shielded (Orchard):  {} zat", b.orchard);
-        println!("  Shielded (Sapling):  {} zat", b.sapling);
-        println!("  Transparent:         {} zat", b.transparent);
+        let unit = if cfg.network == zcash_protocol::consensus::Network::TestNetwork {
+            "TAZ (testnet)"
+        } else {
+            "ZEC"
+        };
+        println!("Spendable: {:.8} {} ({} zat)", total_zec, unit, total);
         let pending = b.unconfirmed_sapling
             + b.unconfirmed_orchard
             + b.unconfirmed_ironwood
             + b.unconfirmed_transparent;
         if pending > 0 {
-            println!();
-            println!("  Pending:             {} zat", pending);
+            println!(
+                "Pending:   {:.8} {} ({} zat), spendable once confirmed",
+                pending as f64 / 1e8,
+                unit,
+                pending
+            );
         }
+        println!();
+        println!("  Shielded (Ironwood): {} zat", b.ironwood);
+        println!("  Shielded (Orchard):  {} zat", b.orchard);
+        println!("  Shielded (Sapling):  {} zat", b.sapling);
+        println!("  Transparent:         {} zat", b.transparent);
     });
 
     zipher_engine::wallet::close().await;
@@ -681,6 +705,11 @@ pub async fn cmd_send_propose(
 ) -> Result<()> {
     checked_wallet_policy(&cfg.data_dir)?;
     invalidate_pending_review(&cfg.data_dir)?;
+    // Say a payment is over the limit before saying the balance is too low.
+    // The full check, with the fee, follows once the fee is known.
+    if !is_max {
+        checked_send_policy(&cfg.data_dir, &to, amount, 0, &context_id)?;
+    }
     sync_if_needed(cfg).await?;
 
     auto_open(cfg).await?;
@@ -752,7 +781,7 @@ pub async fn cmd_send_propose(
         println!("  Fee:    {:.8} ZEC ({} zat)", s.fee_zec, s.fee);
         println!("  Total:  {} zat", s.total);
         println!();
-        println!("Run `zipher-cli send confirm` to sign and broadcast.");
+        println!("Run `zipher send confirm` to sign and broadcast.");
     });
 
     zipher_engine::wallet::close().await;

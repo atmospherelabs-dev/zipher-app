@@ -134,6 +134,12 @@ pub async fn get_transparent_addresses() -> Result<Vec<String>> {
 // Balance
 // ---------------------------------------------------------------------------
 
+/// Money on its way: incoming funds and change, neither spendable yet. Right
+/// after a payment the change can be the whole wallet.
+fn pending(b: &zcash_client_backend::data_api::Balance) -> u64 {
+    u64::from(b.value_pending_spendability()) + u64::from(b.change_pending_confirmation())
+}
+
 pub async fn get_wallet_balance() -> Result<WalletBalance> {
     let guard = ENGINE.lock().await;
     let engine = guard
@@ -174,10 +180,10 @@ pub async fn get_wallet_balance() -> Result<WalletBalance> {
         sapling: u64::from(ab.sapling_balance().spendable_value()),
         orchard: u64::from(ab.orchard_balance().spendable_value()),
         ironwood: u64::from(ab.ironwood_balance().spendable_value()),
-        unconfirmed_sapling: u64::from(ab.sapling_balance().value_pending_spendability()),
-        unconfirmed_orchard: u64::from(ab.orchard_balance().value_pending_spendability()),
-        unconfirmed_ironwood: u64::from(ab.ironwood_balance().value_pending_spendability()),
-        unconfirmed_transparent: u64::from(ab.unshielded_balance().value_pending_spendability()),
+        unconfirmed_sapling: pending(ab.sapling_balance()),
+        unconfirmed_orchard: pending(ab.orchard_balance()),
+        unconfirmed_ironwood: pending(ab.ironwood_balance()),
+        unconfirmed_transparent: pending(&ab.unshielded_balance()),
         total_transparent: u64::from(ab.unshielded_balance().total()),
         total_sapling: u64::from(ab.sapling_balance().total()),
         total_orchard: u64::from(ab.orchard_balance().total()),
@@ -543,5 +549,22 @@ mod transaction_tests {
         let output = logs.0.lock().unwrap();
         assert!(!output.contains(&"a".repeat(39)));
         assert!(!output.contains("private message"));
+    }
+}
+
+#[cfg(test)]
+mod balance_tests {
+    use super::pending;
+    use zcash_client_backend::data_api::Balance;
+    use zcash_protocol::value::Zatoshis;
+
+    #[test]
+    fn change_counts_as_pending() {
+        let mut b = Balance::ZERO;
+        b.add_spendable_value(Zatoshis::const_from_u64(7)).unwrap();
+        b.add_pending_change_value(Zatoshis::const_from_u64(148_000)).unwrap();
+        b.add_pending_spendable_value(Zatoshis::const_from_u64(2_000)).unwrap();
+        assert_eq!(pending(&b), 150_000);
+        assert_eq!(pending(&b) + u64::from(b.spendable_value()), u64::from(b.total()));
     }
 }

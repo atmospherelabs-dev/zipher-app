@@ -1,9 +1,9 @@
 {
   "name": "zipher-mcp-server",
   "title": "Zipher — Shielded Wallet for AI Agents",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Headless Zcash wallet with encrypted vault, spending policies, and x402 paywall access",
-  "homepage": "https://zipher.app",
+  "homepage": "https://zipher.to",
   "repository": "https://github.com/atmospherelabs-dev/zipher-app",
   "transport": "stdio",
   "install": {
@@ -17,6 +17,14 @@
     {
       "name": "wallet_status",
       "description": "Get wallet balance, sync height, seed source, and lock state"
+    },
+    {
+      "name": "get_balance",
+      "description": "Get the balance of each pool, in zatoshis"
+    },
+    {
+      "name": "sync_status",
+      "description": "Get sync height and progress"
     },
     {
       "name": "wallet_lock",
