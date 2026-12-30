@@ -67,7 +67,7 @@ async fn agent_and_phone_complete_an_approval_over_a_real_relay() {
     assert_eq!(session.start.tor, tor);
     let preview = phone_preview_pairing(&session.start.uri).unwrap();
     assert_eq!(preview.check_code, session.start.check_code);
-    assert!(!preview.default_relay);
+    assert_eq!(preview.default_relay, relay == DEFAULT_RELAY_URL);
     assert!(!state_path(&dir).exists(), "nothing is saved before the operator confirms");
     assert!(phone_finish_pairing(&staged, &route).await.unwrap().is_none(), "the phone waits too");
     assert!(phone_begin_pairing(&session.start.uri, &route).await.is_err(), "pairing code is single use");
