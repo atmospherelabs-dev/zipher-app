@@ -21,6 +21,7 @@
   ],
   "bin": {
     "zipher": "./bin/zipher",
+    "zipher-cli": "./bin/zipher",
     "zipher-mcp-server": "./bin/zipher-mcp-server"
   },
   "scripts": {

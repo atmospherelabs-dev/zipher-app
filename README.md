@@ -162,7 +162,7 @@ rust/crates/
 │   ├── market.rs        # Polymarket commands (discovery + trade) + OWS signing
 │   └── serve.rs         # Pay-per-call HTTP API with x402 gating
 │
-└── mcp-server/          # MCP server binary (29 tools)
+└── mcp-server/          # MCP server binary
     └── main.rs          # Tool definitions, server setup
 
 rust/src/                # Flutter Rust Bridge (mobile app FFI)
@@ -200,7 +200,7 @@ Default servers powered by [ZecBlock](https://zecblock.com) infrastructure.
 |---------|------|--------|
 | **Zipher** | The Wallet — financial privacy, user-friendly | Beta |
 | **zipher-cli** | The Agent Wallet — headless, MCP + OWS | Alpha |
-| **zipher-mcp-server** | LLM orchestration — 22 tools for autonomous agents | Alpha |
+| **zipher-mcp-server** | Wallet tools for autonomous agents | Alpha |
 | [**ZecBlock**](https://zecblock.com) | The Explorer — mainnet and testnet | Live |
 | [**CipherPay**](https://cipherpay.app) | The Infrastructure — invoices, x402 verify, sessions | Live |
 

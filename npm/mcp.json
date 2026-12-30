@@ -19,6 +19,14 @@
       "description": "Get wallet balance, sync height, seed source, and lock state"
     },
     {
+      "name": "get_balance",
+      "description": "Get the balance of each pool, in zatoshis"
+    },
+    {
+      "name": "sync_status",
+      "description": "Get sync height and progress"
+    },
+    {
       "name": "wallet_lock",
       "description": "Clear the seed from memory; the wallet stays read-only until the operator restarts it"
     },
