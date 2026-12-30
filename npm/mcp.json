@@ -1,7 +1,7 @@
 {
   "name": "zipher-mcp-server",
   "title": "Zipher — Shielded Wallet for AI Agents",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "description": "Headless Zcash wallet with encrypted vault, spending policies, and x402 paywall access",
   "homepage": "https://zipher.to",
   "repository": "https://github.com/atmospherelabs-dev/zipher-app",

@@ -8707,7 +8707,7 @@ dependencies = [
 
 [[package]]
 name = "zipher-cli"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "axum 0.8.9",
@@ -8821,7 +8821,7 @@ dependencies = [
 
 [[package]]
 name = "zipher-mcp-server"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "axum 0.8.9",
